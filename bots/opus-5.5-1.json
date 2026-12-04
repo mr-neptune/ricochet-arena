@@ -1,9 +1,9 @@
 {
   "id": "opus-5.5-1",
   "model": "claude-opus-5-5",
-  "name": "Ricochet Sentinel",
-  "strategy": "Simulates every nearby shell's bounces, then picks the move closest to its intent that a two-stage lookahead proves safe. It fires only at bank-shot angles that will hit an enemy without coming back to hit itself, and a per-tick time budget keeps every call well under the 20 ms limit.",
+  "name": "Ricochet Sniper",
+  "strategy": "Plans bank-shot ricochets by simulating every shell path. It dodges incoming projectiles with a short-horizon motion search, grabs weapon boxes it can reach first, and only uses a special weapon when a simulated hit is confirmed. Aim scanning is spread across ticks and work is time-capped so each tick stays cheap.",
   "repaired": true,
   "problems": [],
-  "seconds": 692
+  "seconds": 491
 }

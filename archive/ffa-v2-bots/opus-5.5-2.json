@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-2",
+  "model": "claude-opus-5-5",
+  "name": "Ghost Runner",
+  "strategy": "An evasive survivor that steers through the maze toward the safest cell, far from enemies, out of dead-ends and away from shells. Every tick it runs a two-stage lookahead against simulated shells and \"virtual\" shells from any enemy aiming at it, and fires only lead-corrected shots that are predicted to land and won't bounce back. Once a single enemy remains, it switches to hunting at medium range.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 262
+}

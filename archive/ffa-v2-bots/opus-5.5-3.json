@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-3",
+  "model": "claude-opus-5-5",
+  "name": "Bank Hunter",
+  "strategy": "An aggressive predator that hunts the nearest enemy by maze path distance. It scans 96 headings for direct or ricochet shots that reach an enemy (leading its movement) and never return to itself, then stops, turns, and fires along the best one. A two-stage lookahead against every simulated shell overrides any move that would get it hit.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 157
+}

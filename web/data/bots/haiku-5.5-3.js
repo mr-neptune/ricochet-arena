@@ -1,165 +1,155 @@
-// Lead Chaser by claude-haiku-5-5
-// Pursue the nearest enemy aggressively, leading its tracked velocity and firing only on clear straight lines of fire, with no bounce simulation. Dodge any incoming shell whose straight-line closest approach threatens my tank by stepping sideways off its path.
+// Open Road Kiter by claude-haiku-5-5
+// Never stops: it steers each tick toward the longest clear sightline while moving away from enemies and incoming projectiles, grabbing only uncontested boxes nearby. It fires only along a clean aligned line and drops mines when enemies close in.
 function makeBot(info) {
   const C = info.constants;
-  const walls = info.maze.walls;
   const TR = C.TANK_R;
-  const SR = C.SHELL_R;
-  const TWO_PI = Math.PI * 2;
-  const DODGE_R = TR + SR + 12;
-  const DODGE_R2 = DODGE_R * DODGE_R;
-  const prev = {};
+  const walls = info.maze.walls;
+  const TAU = Math.PI * 2;
+  const NDIR = 24;
+  const RANGE = 220;
 
-  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
-  function angDiff(a, b) {
-    let d = b - a;
-    while (d > Math.PI) d -= TWO_PI;
-    while (d <= -Math.PI) d += TWO_PI;
-    return d;
+  function norm(a) {
+    while (a > Math.PI) a -= TAU;
+    while (a <= -Math.PI) a += TAU;
+    return a;
   }
 
-  // Is the straight segment (x0,y0)-(x1,y1) free of walls?
-  function segClear(x0, y0, x1, y1) {
-    const dx = x1 - x0, dy = y1 - y0;
+  // Distance along a ray to the first wall (walls inflated by pad), capped at maxD.
+  function rayDist(px, py, dx, dy, maxD, pad) {
+    let best = maxD;
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      let t0 = 0, t1 = 1;
+      const x0 = w.x - pad, x1 = w.x + w.w + pad;
+      const y0 = w.y - pad, y1 = w.y + w.h + pad;
+      let t0 = -Infinity, t1 = Infinity;
       if (Math.abs(dx) < 1e-9) {
-        if (x0 < w.x || x0 > w.x + w.w) continue;
+        if (px < x0 || px > x1) continue;
       } else {
-        let a = (w.x - x0) / dx, b = (w.x + w.w - x0) / dx;
-        if (a > b) { const q = a; a = b; b = q; }
-        if (a > t0) t0 = a;
-        if (b < t1) t1 = b;
-        if (t0 > t1) continue;
+        let ta = (x0 - px) / dx, tb = (x1 - px) / dx;
+        if (ta > tb) { const t = ta; ta = tb; tb = t; }
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
       }
       if (Math.abs(dy) < 1e-9) {
-        if (y0 < w.y || y0 > w.y + w.h) continue;
+        if (py < y0 || py > y1) continue;
       } else {
-        let a = (w.y - y0) / dy, b = (w.y + w.h - y0) / dy;
-        if (a > b) { const q = a; a = b; b = q; }
-        if (a > t0) t0 = a;
-        if (b < t1) t1 = b;
-        if (t0 > t1) continue;
+        let ta = (y0 - py) / dy, tb = (y1 - py) / dy;
+        if (ta > tb) { const t = ta; ta = tb; tb = t; }
+        if (ta > t0) t0 = ta;
+        if (tb < t1) t1 = tb;
       }
-      return false;
-    }
-    return true;
-  }
-
-  // Is a circle of radius r at (x,y) overlapping any wall?
-  function blocked(x, y, r) {
-    for (let i = 0; i < walls.length; i++) {
-      const w = walls[i];
-      const cx = clamp(x, w.x, w.x + w.w);
-      const cy = clamp(y, w.y, w.y + w.h);
-      const ddx = x - cx, ddy = y - cy;
-      if (ddx * ddx + ddy * ddy < r * r) return true;
-    }
-    return false;
-  }
-
-  // Find the most urgent incoming shell (straight-line closest approach).
-  // Returns an escape heading or null.
-  function dodgeAngle(s, shells) {
-    let bestT = Infinity, bestAng = null;
-    for (let i = 0; i < shells.length; i++) {
-      const sh = shells[i];
-      if (sh.mine && sh.age <= C.SELF_GRACE) continue;
-      const vx = sh.vx, vy = sh.vy;
-      const v2 = vx * vx + vy * vy;
-      if (v2 < 1e-9) continue;
-      const px = s.x - sh.x, py = s.y - sh.y;
-      let t = (px * vx + py * vy) / v2;
-      if (t < 0) continue;            // already past us
-      if (t > 45) continue;           // too far away in time
-      const cx = px - vx * t, cy = py - vy * t;
-      if (cx * cx + cy * cy < DODGE_R2) {
-        if (t < bestT) {
-          bestT = t;
-          const len = Math.hypot(cx, cy);
-          if (len > 1e-6) {
-            bestAng = Math.atan2(cy, cx);
-          } else {
-            bestAng = Math.atan2(vx, -vy);
-          }
-        }
+      if (t1 >= t0 && t1 >= 0) {
+        const e = t0 > 0 ? t0 : 0;
+        if (e < best) best = e;
       }
     }
-    return bestAng;
+    return best;
   }
 
   return {
     tick(obs) {
-      const s = obs.self;
-      const enemies = obs.enemies || [];
-      const shells = obs.shells || [];
+      const me = obs.self;
+      const out = { move: 0, turn: 0, fire: false, special: false };
+      if (!me || me.frozen) return out;
 
-      // Track enemy velocities for leading.
-      const vel = {};
-      for (let i = 0; i < enemies.length; i++) {
-        const e = enemies[i];
-        const p = prev[e.id];
-        vel[e.id] = p ? { x: e.x - p.x, y: e.y - p.y } : { x: 0, y: 0 };
-        prev[e.id] = { x: e.x, y: e.y };
+      const ax = me.x, ay = me.y, a = me.angle;
+      const enemies = obs.enemies.filter(e => e.alive);
+
+      // Nearby uncontested weapon box to steer toward (only when empty-handed).
+      let goal = null, goalD = 320;
+      if (!me.weapon) {
+        for (const p of obs.pickups) {
+          const d = Math.hypot(p.x - ax, p.y - ay);
+          if (d >= goalD) continue;
+          let contested = false;
+          for (const e of enemies) {
+            if (Math.hypot(e.x - p.x, e.y - p.y) < d - 10) { contested = true; break; }
+          }
+          if (!contested) { goal = p; goalD = d; }
+        }
       }
 
-      // Priority 1: dodge incoming shells by stepping off their line.
-      const esc = dodgeAngle(s, shells);
-      if (esc !== null) {
-        const d = angDiff(s.angle, esc);
-        const turn = clamp(d * 8, -1, 1);
-        const move = Math.abs(d) < 0.6 ? 1 : 0.3;
-        return { move, turn, fire: false };
+      // Nearest enemy, used for aiming and for the bias toward sniping range.
+      let tgt = null, td = Infinity;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - ax, e.y - ay);
+        if (d < td) { td = d; tgt = e; }
+      }
+      const angT = tgt ? Math.atan2(tgt.y - ay, tgt.x - ax) : 0;
+
+      const threats = obs.shells.concat(obs.missiles, obs.rockets);
+
+      // Pick the heading with the best mix of open sightline and safety.
+      let bestH = a, bestS = -Infinity;
+      for (let k = 0; k < NDIR; k++) {
+        const h = -Math.PI + (k + 0.5) * TAU / NDIR;
+        const dx = Math.cos(h), dy = Math.sin(h);
+        let s = rayDist(ax, ay, dx, dy, RANGE, TR);
+
+        // Flee from enemies: penalise headings pointing at them.
+        for (const e of enemies) {
+          const ex = e.x - ax, ey = e.y - ay;
+          const ed = Math.hypot(ex, ey);
+          if (ed > 450 || ed < 1e-6) continue;
+          const cs = (ex * dx + ey * dy) / ed;
+          s -= 90 * cs * (1 - ed / 450);
+        }
+
+        // Dodge incoming projectiles: penalise headings pointing at them.
+        for (const p of threats) {
+          const px = p.x - ax, py = p.y - ay;
+          const pd = Math.hypot(px, py);
+          if (pd > 120 || pd < 1e-6) continue;
+          const cs = (px * dx + py * dy) / pd;
+          if (cs > 0) s -= 60 * cs * (1 - pd / 120);
+        }
+
+        // Keep a loose sniping distance from the nearest enemy.
+        if (tgt && td > 200) {
+          s += 15 * Math.cos(norm(h - angT));
+        }
+
+        // Pull toward a contested-free box.
+        if (goal) {
+          const ang = Math.atan2(goal.y - ay, goal.x - ax);
+          s += 60 * Math.cos(norm(h - ang));
+        }
+
+        // Turning costs time, so prefer headings near the current one.
+        s -= 25 * Math.abs(norm(h - a)) / Math.PI;
+        s += Math.random() * 2;
+
+        if (s > bestS) { bestS = s; bestH = h; }
       }
 
-      if (!enemies.length) {
-        return { move: 0, turn: 0, fire: false };
+      const diff = norm(bestH - a);
+      out.turn = Math.max(-1, Math.min(1, diff * 5));
+      out.move = Math.abs(diff) < 0.5 ? 1 : 0.25;
+
+      // Weapons and firing: only along a clear, aligned line of fire.
+      if (tgt) {
+        const df = Math.abs(norm(angT - a));
+        const aim = df < Math.min(0.2, 8 / Math.max(td, 1));
+        const clearShot = aim && rayDist(ax, ay, Math.cos(a), Math.sin(a), td + 1, 0) > td;
+
+        if (me.weapon === 'laser' && aim && td < 700) {
+          out.special = true;
+        } else if (me.weapon === 'rocket' && aim && td < 800) {
+          out.special = true; // rockets pass through walls, so no wall check needed
+        } else if (me.weapon === 'shotgun' && df < 0.25 && td < 180) {
+          out.special = true;
+        } else if (me.weapon === 'missile' && df < 0.25 && td > 250 && td < 600 && enemies.length <= 2) {
+          out.special = true;
+        } else if (me.weapon === 'mine' && td < 260) {
+          out.special = true; // drop behind us as we flee; it arms after 90 ticks
+        }
+
+        if (!out.special && clearShot && td < 500 && me.cooldown === 0 && me.shellsLive < 5) {
+          out.fire = true;
+        }
       }
 
-      // Pick nearest enemy.
-      let e = enemies[0], bd = Infinity;
-      for (let i = 0; i < enemies.length; i++) {
-        const c = enemies[i];
-        const dd = (c.x - s.x) * (c.x - s.x) + (c.y - s.y) * (c.y - s.y);
-        if (dd < bd) { bd = dd; e = c; }
-      }
-      const ev = vel[e.id] || { x: 0, y: 0 };
-
-      // Lead the target: iterate shell flight time.
-      let tx = e.x, ty = e.y;
-      for (let it = 0; it < 3; it++) {
-        const dist = Math.hypot(tx - s.x, ty - s.y);
-        const t = dist / C.SHELL_SPEED;
-        tx = e.x + ev.x * t;
-        ty = e.y + ev.y * t;
-      }
-
-      const aimAng = Math.atan2(ty - s.y, tx - s.x);
-      const d = angDiff(s.angle, aimAng);
-      const dist = Math.hypot(e.x - s.x, e.y - s.y);
-
-      // Wall ahead? back off and turn.
-      const cs = Math.cos(s.angle), sn = Math.sin(s.angle);
-      if (blocked(s.x + cs * (TR + 14), s.y + sn * (TR + 14), 3)) {
-        return { move: -0.5, turn: d >= 0 ? 1 : -1, fire: false };
-      }
-
-      const turn = clamp(d * 8, -1, 1);
-      let move = Math.abs(d) > 0.8 ? 0.2 : 1;
-      if (dist < 90) move = Math.min(move, 0.5);
-
-      // Fire when lined up and the direct line is clear.
-      const muzzleX = s.x + cs * (TR + SR + 1);
-      const muzzleY = s.y + sn * (TR + SR + 1);
-      const fire =
-        s.cooldown <= 0 &&
-        s.shellsLive < C.MAX_SHELLS &&
-        Math.abs(d) < 0.06 &&
-        dist < 700 &&
-        segClear(muzzleX, muzzleY, e.x, e.y);
-
-      return { move, turn, fire };
+      return out;
     },
   };
 }

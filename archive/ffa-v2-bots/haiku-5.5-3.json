@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-3",
+  "model": "claude-haiku-5-5",
+  "name": "Lead Chaser",
+  "strategy": "Pursue the nearest enemy aggressively, leading its tracked velocity and firing only on clear straight lines of fire, with no bounce simulation. Dodge any incoming shell whose straight-line closest approach threatens my tank by stepping sideways off its path.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 384
+}

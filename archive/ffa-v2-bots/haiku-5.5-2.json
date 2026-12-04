@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-2",
+  "model": "claude-haiku-5-5",
+  "name": "Turret Camper",
+  "strategy": "Plans a hiding cell far from enemies, out of their direct sight lines and preferably in a dead end, then camps there and turns to aim at any enemy with a clear line of sight, firing only when aligned. It never dodges shells and relies on stationary, line-of-sight ambushes.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 264
+}

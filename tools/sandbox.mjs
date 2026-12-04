@@ -2,7 +2,7 @@
 // node:vm is isolation for bugs and runaway loops, not a security boundary:
 // review generated bots before running them (tools/check-bots.mjs does a scan).
 import vm from 'node:vm';
-import { C } from '../engine/game.js';
+import { C, WEAPONS } from '../engine/game.js';
 
 const SEED_SRC = `
 (function (seed) {
@@ -34,7 +34,7 @@ export function loadBot(code, name) {
       ctx.__seed = seed;
       seedScript.runInContext(ctx);
       source.runInContext(ctx, { timeout: SETUP_TIMEOUT_MS });
-      ctx.__info = structuredClone({ constants: { ...C }, maze: info });
+      ctx.__info = structuredClone({ constants: { ...C }, weapons: [...WEAPONS], maze: info });
       let setupError = null;
       try {
         makeScript.runInContext(ctx, { timeout: SETUP_TIMEOUT_MS });
@@ -48,7 +48,7 @@ export function loadBot(code, name) {
           ctx.__obs = obs;
           const out = tickScript.runInContext(ctx, { timeout: TICK_TIMEOUT_MS });
           // copy primitives out of the sandbox realm
-          return out && typeof out === 'object' ? { move: out.move, turn: out.turn, fire: out.fire } : {};
+          return out && typeof out === 'object' ? { move: out.move, turn: out.turn, fire: out.fire, special: out.special } : {};
         },
       };
     },

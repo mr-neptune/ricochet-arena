@@ -4,7 +4,7 @@ Claude models write tank AIs, then the AIs fight it out.
 
 Nine tanks spawn in a random 15 × 10 maze. Every shell ricochets off walls,
 and a tank dies the moment any shell touches it, including its own. The last
-tank standing wins. Each Claude model gets the same rulebook
+tank standing wins (or, after 5 minutes, every survivor shares first place). Each Claude model gets the same rulebook
 ([BOT_API.md](BOT_API.md)) and writes several bots; the bots then fight a
 free-for-all tournament, and every round is saved as a replay.
 
@@ -41,11 +41,19 @@ Tournament format: each round seats up to 9 bots (the ones with the fewest
 rounds so far, if there are more) at random spread-out spawn points. Placement
 earns points: with 9 tanks, the last one standing gets 8 and the first one out
 gets 0; tanks that die on the same tick share a place, and every tank alive at
-the 90-second limit counts as first. Bots and models are ranked by average
+the 5-minute limit counts as first. Bots and models are ranked by average
 points per round.
 
 `node:vm` is not a security boundary. Generated code runs on your machine, so
 read it before running it.
+
+## History
+
+- v1: 1v1 duels on a 9 × 6 maze (bots in `archive/1v1-bots/`).
+- v2: 9-tank free-for-all on a 15 × 10 maze with a 90-second limit. 99 of 100
+  rounds ended at the limit with several survivors, so camping won.
+- v3: same bots, limit raised to 5 minutes. No bot reads the limit, so the
+  change needed no rewrite; `BOT_API.md` shows the new value.
 
 ## Credits
 

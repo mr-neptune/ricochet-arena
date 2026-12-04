@@ -2,8 +2,8 @@
   "id": "sonnet-5.5-1",
   "model": "claude-sonnet-5-5",
   "name": "Bank Shot",
-  "strategy": "Simulates every nearby ricochet to pick a safe one- or two-stage manoeuvre, steering clear of likely enemy shots. Fires only when a simulated (possibly banked) shell hits a predicted target without returning to its own path, with a time budget that keeps each tick fast.",
+  "strategy": "A cautious survivor that simulates incoming projectiles to dodge, keeps its distance from the crowd, and grabs weapon boxes it can reach first. It fires bank shots and special weapons only when its simulation predicts a hit, and turns hunter in the endgame.",
   "repaired": true,
   "problems": [],
-  "seconds": 363
+  "seconds": 429
 }

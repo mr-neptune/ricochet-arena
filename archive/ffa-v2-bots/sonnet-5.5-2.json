@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-2",
+  "model": "claude-sonnet-5-5",
+  "name": "Wallflower Hunter",
+  "strategy": "Moves through the maze toward uncrowded, well-connected cells with few sightlines, while a short two-stage search dodges real shells and likely barrel lines. It fires only quick direct shots at close, visible targets, never banked ones; a precomputed wall bitmap and cached route planning keep ticks fast.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 419
+}

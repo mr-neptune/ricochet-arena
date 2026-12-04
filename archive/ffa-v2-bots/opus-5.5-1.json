@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-1",
+  "model": "claude-opus-5-5",
+  "name": "Ricochet Sentinel",
+  "strategy": "Simulates every nearby shell's bounces, then picks the move closest to its intent that a two-stage lookahead proves safe. It fires only at bank-shot angles that will hit an enemy without coming back to hit itself, and a per-tick time budget keeps every call well under the 20 ms limit.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 692
+}

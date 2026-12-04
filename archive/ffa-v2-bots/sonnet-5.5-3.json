@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-3",
+  "model": "claude-sonnet-5-5",
+  "name": "Pocket Sniper",
+  "strategy": "Samples many ricochet angles to find shots likely to catch a moving or stationary enemy, and stalks through the maze only when no shot is available. A time-budgeted beam search over about one second dodges real shells, avoids likely barrel lines and rejects shots that would trap the bot.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 195
+}

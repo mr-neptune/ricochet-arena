@@ -1,303 +1,453 @@
-// Wallflower Hunter by claude-sonnet-5-5
-// Moves through the maze toward uncrowded, well-connected cells with few sightlines, while a short two-stage search dodges real shells and likely barrel lines. It fires only quick direct shots at close, visible targets, never banked ones; a precomputed wall bitmap and cached route planning keep ticks fast.
+// Box Raider by claude-sonnet-5-5
+// An aggressive hunter that races for weapon boxes, then stalks the most exposed target (frozen, unarmed or isolated) and presses in with led and banked shots. A short-horizon dodge planner overrides the attack only when something threatens it.
 function makeBot(info) {
-  const C = info.constants, M = info.maze;
-  const CS = M.cell, COLS = M.cols, ROWS = M.rows, N = COLS * ROWS;
-  const R = C.TANK_R, SR = C.SHELL_R, HIT = R + SR, H = 44, SEG = 12;
+  const K = info.constants, M = info.maze;
+  const C = M.cell, COLS = M.cols, ROWS = M.rows, W = M.width, H = M.height;
+  const R = K.TANK_R, TR = K.TURN_RATE, HOR = 96, DODGE = 48, STEER = 30, PT = 101;
+  const PI = Math.PI, TAU = PI * 2;
   const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const wrap = a => { while (a > PI) a -= TAU; while (a < -PI) a += TAU; return a; };
+  const dist = (a, b) => { const x = a.x - b.x, y = a.y - b.y; return Math.sqrt(x * x + y * y); };
+
+  // wall rasters at half-pixel resolution, inflated by a projectile radius
+  const GW = W * 2, GH = H * 2;
+  function raster(r) {
+    const g = new Uint8Array(GW * GH);
+    for (const w of M.walls) {
+      const x0 = Math.max(0, Math.floor((w.x - r) * 2)), x1 = Math.min(GW - 1, Math.ceil((w.x + w.w + r) * 2) - 1);
+      const y0 = Math.max(0, Math.floor((w.y - r) * 2)), y1 = Math.min(GH - 1, Math.ceil((w.y + w.h + r) * 2) - 1);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) g[y * GW + x] = 1;
+    }
+    return g;
+  }
+  const gShell = raster(K.SHELL_R), gThin = raster(0), gTank = raster(R - 1);
+  const solid = (g, x, y) => x < 0 || y < 0 || x >= W || y >= H || g[((y * 2) | 0) * GW + ((x * 2) | 0)] === 1;
+
   const near = [];
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-    near.push(M.walls.filter(w => w.x < (c + 1) * CS + R + 4 && w.x + w.w > c * CS - R - 4 &&
-      w.y < (r + 1) * CS + R + 4 && w.y + w.h > r * CS - R - 4));
+    near.push(M.walls.filter(w => w.x < (c + 1) * C + 24 && w.x + w.w > c * C - 24 && w.y < (r + 1) * C + 24 && w.y + w.h > r * C - 24));
   }
-  // half-pixel bitmap of walls inflated by the shell radius
-  const GW = M.width * 2, GH = M.height * 2;
-  const grid = new Uint8Array(GW * GH);
-  for (const w of M.walls) {
-    const x0 = clamp(Math.round((w.x - SR) * 2), 0, GW), x1 = clamp(Math.round((w.x + w.w + SR) * 2), 0, GW);
-    const y0 = clamp(Math.round((w.y - SR) * 2), 0, GH), y1 = clamp(Math.round((w.y + w.h + SR) * 2), 0, GH);
-    for (let y = y0; y < y1; y++) grid.fill(1, y * GW + x0, y * GW + x1);
-  }
-  function inWall(x, y) {
-    if (!(x >= 0 && y >= 0 && x < M.width && y < M.height)) return true;
-    return grid[((y * 2) | 0) * GW + ((x * 2) | 0)] === 1;
-  }
-
-  const cellOf = (x, y) => clamp(Math.floor(y / CS), 0, ROWS - 1) * COLS + clamp(Math.floor(x / CS), 0, COLS - 1);
-  const centre = i => ({ x: (i % COLS + 0.5) * CS, y: (Math.floor(i / COLS) + 0.5) * CS });
-  const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+  const cellOf = (x, y) => clamp((y / C) | 0, 0, ROWS - 1) * COLS + clamp((x / C) | 0, 0, COLS - 1);
+  const centre = i => ({ x: (i % COLS + 0.5) * C, y: (((i / COLS) | 0) + 0.5) * C });
   const adj = [];
-  for (let i = 0; i < N; i++) {
-    const w = M.cells[Math.floor(i / COLS)][i % COLS], a = [];
-    if (!w.n && i >= COLS) a.push(i - COLS);
-    if (!w.s && i < N - COLS) a.push(i + COLS);
-    if (!w.w && i % COLS > 0) a.push(i - 1);
-    if (!w.e && i % COLS < COLS - 1) a.push(i + 1);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const q = M.cells[r][c], i = r * COLS + c, a = [];
+    if (!q.n && r > 0) a.push(i - COLS);
+    if (!q.s && r < ROWS - 1) a.push(i + COLS);
+    if (!q.w && c > 0) a.push(i - 1);
+    if (!q.e && c < COLS - 1) a.push(i + 1);
     adj.push(a);
   }
-
-  // positions after every half-step
-  function trace(x, y, vx, vy, ticks) {
-    const p = new Float64Array(ticks * 4);
-    let hx = vx / 2, hy = vy / 2;
-    for (let i = 0; i < ticks * 2; i++) {
-      x += hx;
-      if (inWall(x, y)) { x -= hx; hx = -hx; }
-      y += hy;
-      if (inWall(x, y)) { y -= hy; hy = -hy; }
-      p[i * 2] = x; p[i * 2 + 1] = y;
-    }
-    return p;
-  }
-
-  function stepTank(s, move, turn, n) {
-    s.a += turn * C.TURN_RATE * n;
-    const v = (move > 0 ? move * C.TANK_SPEED : move * C.TANK_REVERSE) * n;
-    s.x += Math.cos(s.a) * v;
-    s.y += Math.sin(s.a) * v;
-    const list = near[cellOf(s.x, s.y)];
-    for (let i = 0; i < list.length; i++) {
-      const w = list[i];
-      const dx = s.x - clamp(s.x, w.x, w.x + w.w), dy = s.y - clamp(s.y, w.y, w.y + w.h);
-      const d2 = dx * dx + dy * dy;
-      if (d2 < R * R && d2 > 1e-9) {
-        const k = R / Math.sqrt(d2) - 1;
-        s.x += dx * k;
-        s.y += dy * k;
-      }
-    }
-  }
-
-  function bfs(start) {
-    const d = new Array(N).fill(99), q = [start];
-    d[start] = 0;
-    for (let h = 0; h < q.length; h++) {
-      for (const n of adj[q[h]]) if (d[n] > d[q[h]] + 1) { d[n] = d[q[h]] + 1; q.push(n); }
+  function bfs(from, blocked) {
+    const d = new Array(COLS * ROWS).fill(999), q = [from];
+    d[from] = 0;
+    for (let h = 0; h < q.length; h++) for (const n of adj[q[h]]) {
+      if (d[n] < 999 || (blocked && blocked.has(n))) continue;
+      d[n] = d[q[h]] + 1; q.push(n);
     }
     return d;
   }
+  const all = [];
+  for (let i = 0; i < COLS * ROWS; i++) all.push(bfs(i));
 
-  function clearLine(x0, y0, x1, y1) {
-    const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 5);
-    for (let i = 1; i < n; i++) {
-      if (inWall(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n)) return false;
+  function drive(p, move, turn) {
+    if (turn !== 0) p.a = wrap(p.a + turn * TR);
+    if (move === 0) return;
+    const s = move > 0 ? move * K.TANK_SPEED : move * K.TANK_REVERSE;
+    p.x += Math.cos(p.a) * s; p.y += Math.sin(p.a) * s;
+    const list = near[cellOf(p.x, p.y)];
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i];
+      const dx = p.x - clamp(p.x, w.x, w.x + w.w), dy = p.y - clamp(p.y, w.y, w.y + w.h), d2 = dx * dx + dy * dy;
+      if (d2 < R * R && d2 > 1e-6) {
+        const k = R / Math.sqrt(d2) - 1;
+        p.x += dx * k; p.y += dy * k;
+      }
     }
+  }
+  function bounce(b) {
+    const x = b.x + b.vx / 2;
+    if (solid(gShell, x, b.y)) b.vx = -b.vx; else b.x = x;
+    const y = b.y + b.vy / 2;
+    if (solid(gShell, b.x, y)) b.vy = -b.vy; else b.y = y;
+  }
+  function clearLine(a, b, g) {
+    const n = Math.ceil(dist(a, b) / 4);
+    for (let i = 1; i < n; i++) if (solid(g, a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)) return false;
     return true;
   }
 
-  let goal = -1, route = [], planned = -100, prev = {};
+  let threats = [], soft = [], mines = [];
+  const last = {}, vel = {};
+  let weaponSince = -1, aimAbs = null, aimTick = -99, aimWeapon = null;
 
-  function plan(obs) {
-    const start = cellOf(obs.self.x, obs.self.y);
-    const maps = obs.enemies.map(e => bfs(cellOf(e.x, e.y)));
-    const duel = obs.enemies.length === 1;
-    const danger = new Array(N), value = new Array(N);
-    for (let i = 0; i < N; i++) {
-      const p = centre(i);
-      let min = 12, crowd = 0, seen = 0;
-      for (let k = 0; k < maps.length; k++) {
-        const d = maps[k][i], e = obs.enemies[k];
-        min = Math.min(min, d);
-        crowd += 1 / (1 + d * d);
-        const dx = e.x - p.x, dy = e.y - p.y;
-        if (dx * dx + dy * dy < 90000 && clearLine(e.x, e.y, p.x, p.y)) seen++;
+  function buildThreats(obs) {
+    const me = obs.self;
+    threats = []; soft = [];
+    mines = obs.mines.filter(m => dist(m, me) < 110);
+    // keep only threats that could come within reach of this tank
+    const add = (path, rad, from, until) => {
+      for (let t = from; t < until; t++) {
+        const lim = R + rad + 7 + 1.6 * Math.min(t + 1, STEER);
+        const dx = path[t * 4 + 2] - me.x, dy = path[t * 4 + 3] - me.y;
+        if (dx * dx + dy * dy < lim * lim) { threats.push({ path, rad, from: t, until }); return; }
       }
-      danger[i] = crowd * 5 + seen * 1.5 + (min <= 1 ? 8 : 0);
-      value[i] = (duel ? -Math.abs(min - 3) * 2 : Math.min(min, 7) * 1.5) -
-        danger[i] + adj[i].length * 1.2 - (adj[i].length === 1 ? 4 : 0);
+    };
+    for (const s of obs.shells) {
+      const reach = (Math.abs(s.vx) + Math.abs(s.vy) + 1.6) * HOR + 30;
+      if (Math.abs(s.x - me.x) > reach || Math.abs(s.y - me.y) > reach) continue;
+      const n = Math.min(HOR, s.ttl), path = new Float32Array(n * 4), b = { x: s.x, y: s.y, vx: s.vx, vy: s.vy };
+      for (let i = 0; i < n * 2; i++) { bounce(b); path[i * 2] = b.x; path[i * 2 + 1] = b.y; }
+      add(path, s.kind === 'pellet' ? K.PELLET_R : K.SHELL_R, s.mine ? Math.max(0, K.SELF_GRACE - s.age) : 0, n);
     }
-    const cost = new Array(N).fill(1e9), from = new Array(N).fill(-1), done = new Array(N).fill(false);
-    cost[start] = 0;
-    for (let it = 0; it < N; it++) {
-      let u = -1;
-      for (let i = 0; i < N; i++) if (!done[i] && (u < 0 || cost[i] < cost[u])) u = i;
-      done[u] = true;
-      for (const n of adj[u]) {
-        const c = cost[u] + 1 + danger[n] * 0.6;
-        if (c < cost[n]) { cost[n] = c; from[n] = u; }
+    for (const r of obs.rockets) {
+      const path = new Float32Array(HOR * 4);
+      for (let i = 0; i < HOR * 2; i++) { path[i * 2] = r.x + r.vx * (i + 1) / 2; path[i * 2 + 1] = r.y + r.vy * (i + 1) / 2; }
+      add(path, K.ROCKET_R, r.owner === me.id ? Math.max(0, K.ROCKET_GRACE - r.age) : 0, HOR);
+    }
+    for (const m of obs.missiles) {
+      const t = obs.tanks[m.target] || me, path = new Float32Array(HOR * 4), goal = cellOf(t.x, t.y);
+      let x = m.x, y = m.y, a = m.angle, n = Math.min(HOR, m.ttl);
+      for (let i = 0; i < n; i++) {
+        const c = cellOf(x, y);
+        let aim = t;
+        if (c !== goal) {
+          let best = c;
+          for (const q of adj[c]) if (all[goal][q] < all[goal][best]) best = q;
+          aim = centre(best);
+        }
+        a += clamp(wrap(Math.atan2(aim.y - y, aim.x - x) - a), -K.MISSILE_TURN, K.MISSILE_TURN);
+        const sx = Math.cos(a) * K.MISSILE_SPEED / 2, sy = Math.sin(a) * K.MISSILE_SPEED / 2;
+        for (let h = 0; h < 2; h++) { x += sx; y += sy; path[i * 4 + h * 2] = x; path[i * 4 + h * 2 + 1] = y; }
+        if (solid(gThin, x, y)) n = i;
+      }
+      add(path, K.MISSILE_R + 2, m.owner === me.id ? Math.max(0, K.MISSILE_GRACE - m.age) : 0, n);
+    }
+    // soft danger: where enemies are currently aiming (only points near us matter)
+    const addSoft = (pts, w) => {
+      const close = [];
+      for (let i = 0; i < pts.length; i += 2) {
+        if (Math.abs(pts[i] - me.x) < 36 && Math.abs(pts[i + 1] - me.y) < 36) close.push(pts[i], pts[i + 1]);
+      }
+      if (close.length) soft.push({ pts: close, w });
+    };
+    for (const e of obs.enemies) {
+      if (e.frozen) continue;
+      const cx = Math.cos(e.angle), cy = Math.sin(e.angle);
+      if (e.weapon === 'laser') addSoft(laserPath(e.x, e.y, e.angle), 40);
+      else if (e.weapon === 'rocket') {
+        const pts = [];
+        for (let s = 14; s < 1100; s += 9) pts.push(e.x + cx * s, e.y + cy * s);
+        addSoft(pts, 20);
+      }
+      if (dist(e, me) < 200) {
+        const b = { x: e.x + cx * 14, y: e.y + cy * 14, vx: cx * K.SHELL_SPEED, vy: cy * K.SHELL_SPEED };
+        if (solid(gShell, b.x, b.y)) { b.x = e.x; b.y = e.y; }
+        const pts = [];
+        for (let i = 0; i < 130; i++) { bounce(b); if ((i & 3) === 3) pts.push(b.x, b.y); }
+        addSoft(pts, e.weapon === 'shotgun' ? 25 : 10);
       }
     }
-    let best = start, bv = -1e9;
-    for (let i = 0; i < N; i++) {
-      const v = value[i] - cost[i] * 0.45 + (i === goal ? 1.5 : 0);
-      if (v > bv) { bv = v; best = i; }
-    }
-    goal = best;
-    route = [start];
-    const tail = [];
-    for (let u = best; u >= 0 && u !== start; u = from[u]) tail.unshift(u);
-    route = route.concat(tail);
   }
 
-  function waypoint(obs) {
-    const me = obs.self, here = cellOf(me.x, me.y);
-    let at = route.indexOf(here);
-    if (at < 0 || obs.tick - planned >= 10) {
-      plan(obs);
-      planned = obs.tick;
-      at = 0;
+  function laserPath(x, y, a) {
+    let vx = Math.cos(a) * 6, vy = Math.sin(a) * 6, n = 0;
+    let px = x + Math.cos(a) * 12, py = y + Math.sin(a) * 12;
+    if (solid(gThin, px, py)) { px = x; py = y; }
+    const pts = [];
+    for (let s = 0; s < K.LASER_RANGE && n <= K.LASER_BOUNCES; s += 6) {
+      if (solid(gThin, px + vx, py)) { vx = -vx; n++; } else px += vx;
+      if (solid(gThin, px, py + vy)) { vy = -vy; n++; } else py += vy;
+      pts.push(px, py);
     }
-    let i = Math.min(at + 1, route.length - 1);
-    const p = centre(route[i]);
-    if (i + 1 < route.length && Math.hypot(p.x - me.x, p.y - me.y) < 30) return centre(route[i + 1]);
-    return p;
+    return pts;
   }
 
-  const ACTIONS = [];
-  for (const m of [1, 0, -1]) for (const t of [0, 1, -1]) ACTIONS.push([m, t]);
-  const slots = [];
-  for (let t = 0; t < H; t++) slots.push([]);
-
-  // keep only shell positions the tank could possibly reach at that tick
-  function addThreat(p, life, grace, soft, delay, me) {
-    for (let t = Math.max(delay, grace, 0); t < H && t - delay < life; t++) {
-      const i = (t - delay) * 4 + 2;
-      const reach = C.TANK_SPEED * (t + 1) + HIT + 8;
-      if (Math.abs(p[i] - me.x) < reach && Math.abs(p[i + 1] - me.y) < reach) {
-        slots[t].push(p[i], p[i + 1], soft);
+  // is position p lethal at tick t; also tracks the tightest gap
+  function hitAt(p, t, track) {
+    for (let i = 0; i < threats.length; i++) {
+      const th = threats[i];
+      if (t >= th.until || t < th.from) continue;
+      const path = th.path;
+      for (let k = t * 4, end = k + 4; k < end; k += 2) {
+        const dx = path[k] - p.x, dy = path[k + 1] - p.y;
+        if (dx > 26 || dx < -26 || dy > 26 || dy < -26) continue;
+        const gap = Math.sqrt(dx * dx + dy * dy) - R - th.rad;
+        if (gap < track.gap) track.gap = gap;
+        if (gap < 0.7) return true;
       }
     }
+    for (let i = 0; i < mines.length; i++) {
+      const m = mines[i], dx = m.x - p.x, dy = m.y - p.y, lim = K.MINE_TRIGGER + 3;
+      if (t + 1 >= m.armsIn && dx * dx + dy * dy < lim * lim) return true;
+    }
+    return false;
+  }
+  function softCost(p) {
+    let c = 0;
+    for (const s of soft) {
+      for (let i = 0; i < s.pts.length; i += 2) {
+        if (Math.abs(s.pts[i] - p.x) < 15 && Math.abs(s.pts[i + 1] - p.y) < 15) { c += s.w; break; }
+      }
+    }
+    return c;
   }
 
-  // returns penalty, or -1 if the tank is hit
-  function check(t, x, y) {
-    const l = slots[t];
-    let pen = 0;
-    for (let k = 0; k < l.length; k += 3) {
-      const dx = l[k] - x, dy = l[k + 1] - y, d2 = dx * dx + dy * dy;
-      if (d2 >= 400) continue;
-      const d = Math.sqrt(d2);
-      if (l[k + 2]) {
-        if (d < HIT + 3) pen += 36 / (1 + t / 12);
-      } else if (d < HIT + 0.8) {
-        return -1;
-      } else if (d < HIT + 6) {
-        pen += (HIT + 6 - d) * 6 / (1 + t / 15);
+  const acts = [];
+  for (const m of [1, 0, -1]) for (const t of [0, 1, -1]) acts.push([m, t]);
+
+  function plan(me, want) {
+    if (!threats.length && !mines.length && !soft.length) return want;
+    let best = null, bestScore = -Infinity;
+    for (let i = -1; i < acts.length; i++) {
+      const m = i < 0 ? want.move : acts[i][0], t = i < 0 ? want.turn : acts[i][1];
+      const p = { x: me.x, y: me.y, a: me.angle }, tr = { gap: 12 };
+      let life = 0, cost = 0, gap;
+      for (; life < 10; life++) { drive(p, m, t); if (hitAt(p, life, tr)) break; }
+      gap = tr.gap;
+      if (life === 10) {
+        cost = softCost(p);
+        let bl = 0, bg = -9;
+        for (let j = 0; j < acts.length; j++) {
+          const q = { x: p.x, y: p.y, a: p.a }, tr2 = { gap: tr.gap };
+          let k = 10;
+          for (; k < DODGE; k++) { if (k < STEER) drive(q, acts[j][0], acts[j][1]); if (hitAt(q, k, tr2)) break; }
+          if (k > bl || (k === bl && tr2.gap > bg)) { bl = k; bg = tr2.gap; }
+          if (bl === DODGE && bg >= 4) break;
+        }
+        life = bl; gap = bg;
+      }
+      const score = life * 2500 / DODGE * 48 + Math.min(gap, 5) * 25 - cost
+        - Math.abs(m - want.move) * 22 - Math.abs(t - want.turn) * 16;
+      if (score > bestScore) { bestScore = score; best = { move: m, turn: t }; }
+      if (i < 0 && life === DODGE && gap >= 4 && cost === 0) break;
+    }
+    return best;
+  }
+
+  function predict(e, t) {
+    const v = vel[e.id];
+    if (!v || e.frozen) return e;
+    const k = Math.min(t, 22);
+    const x = e.x + v.x * k, y = e.y + v.y * k;
+    return solid(gTank, x, y) ? e : { x, y };
+  }
+  // predicted enemy positions, computed once per tick
+  const PX = new Float32Array(9 * PT), PY = new Float32Array(9 * PT);
+  function fillPredictions(obs) {
+    obs.enemies.forEach((e, j) => {
+      for (let t = 0; t < PT; t++) {
+        const p = t > 22 ? null : predict(e, t), k = j * PT + t;
+        PX[k] = p ? p.x : PX[k - 1]; PY[k] = p ? p.y : PY[k - 1];
+      }
+    });
+  }
+
+  // simulate a bouncing shot: first enemy hit, a self hit, or null
+  function trial(obs, pose, angle, speed, life, rad) {
+    const cx = Math.cos(angle), cy = Math.sin(angle);
+    const b = { x: pose.x + cx * (R + rad + 1), y: pose.y + cy * (R + rad + 1), vx: cx * speed, vy: cy * speed };
+    if (solid(gShell, b.x, b.y)) { b.x = pose.x; b.y = pose.y; }
+    const list = [], es = obs.enemies, range = speed * life + 50;
+    for (let j = 0; j < es.length; j++) if (Math.abs(es[j].x - pose.x) < range && Math.abs(es[j].y - pose.y) < range) list.push(j);
+    if (!list.length) return null;
+    const own = (R + rad + 1) * (R + rad + 1);
+    for (let t = 1; t <= life; t++) {
+      for (let h = 0; h < 2; h++) {
+        bounce(b);
+        const sx = b.x - pose.x, sy = b.y - pose.y;
+        if (t > K.SELF_GRACE && sx * sx + sy * sy < own) return { self: true, t };
+        for (let i = 0; i < list.length; i++) {
+          const j = list[i], k = j * PT + t, dx = b.x - PX[k], dy = b.y - PY[k];
+          const lim = es[j].frozen ? R + rad - 1 : R + rad - 3;
+          if (dx * dx + dy * dy < lim * lim) return { id: es[j].id, t };
+        }
       }
     }
-    return pen;
+    return null;
+  }
+  const good = r => r !== null && !r.self;
+
+  function laserHits(obs, pose, a) {
+    let vx = Math.cos(a) * 4, vy = Math.sin(a) * 4, n = 0;
+    let x = pose.x + Math.cos(a) * 12, y = pose.y + Math.sin(a) * 12;
+    if (solid(gThin, x, y)) { x = pose.x; y = pose.y; }
+    const es = obs.enemies, lim = (R - 2) * (R - 2), own = (R + 2) * (R + 2);
+    for (let s = 0; s < K.LASER_RANGE && n <= K.LASER_BOUNCES; s += 4) {
+      if (solid(gThin, x + vx, y)) { vx = -vx; n++; } else x += vx;
+      if (solid(gThin, x, y + vy)) { vy = -vy; n++; } else y += vy;
+      if (n > K.LASER_BOUNCES) break;
+      if (n > 0 && (x - pose.x) * (x - pose.x) + (y - pose.y) * (y - pose.y) < own) return false;
+      for (let j = 0; j < es.length; j++) {
+        const dx = x - es[j].x, dy = y - es[j].y;
+        if (dx * dx + dy * dy < lim) return true;
+      }
+    }
+    return false;
+  }
+  function rocketHits(obs, pose, a) {
+    const cx = Math.cos(a), cy = Math.sin(a);
+    return obs.enemies.some(e => {
+      let along = (e.x - pose.x) * cx + (e.y - pose.y) * cy;
+      if (along < 0) return false;
+      const p = predict(e, along / K.ROCKET_SPEED);
+      along = (p.x - pose.x) * cx + (p.y - pose.y) * cy;
+      const off = Math.abs((p.y - pose.y) * cx - (p.x - pose.x) * cy);
+      return along > 10 && along < (e.frozen ? 1200 : 380) && off < 9;
+    });
+  }
+  function shotgunHits(obs, pose, a) {
+    if (!obs.enemies.some(e => dist(e, pose) < 250)) return false;
+    let hits = 0;
+    for (let i = 0; i < K.PELLETS; i++) {
+      const r = trial(obs, pose, a - K.PELLET_SPREAD / 2 + K.PELLET_SPREAD * i / (K.PELLETS - 1), K.PELLET_SPEED, 40, K.PELLET_R);
+      if (r && r.self && r.t < 30) return false;
+      if (good(r)) hits++;
+    }
+    return hits >= 2 || (hits === 1 && obs.enemies.some(e => dist(e, pose) < 110));
+  }
+  function missileOK(obs, me) {
+    const c = cellOf(me.x, me.y);
+    let d = 999;
+    for (const e of obs.enemies) d = Math.min(d, all[c][cellOf(e.x, e.y)]);
+    if (d < 1 || d > 8) return false;
+    const ahead = { x: me.x + Math.cos(me.angle) * 34, y: me.y + Math.sin(me.angle) * 34 };
+    if (!clearLine(me, ahead, gShell)) return false;
+    if (obs.enemies.some(e => !e.frozen && dist(e, me) < 170 && clearLine(me, e, gThin))) return false;
+    const tr = { gap: 12 };
+    for (let t = 0; t < HOR; t++) if (hitAt(me, t, tr)) return false;
+    return true;
+  }
+
+  const offsets = [0];
+  for (const o of [0.04, 0.1, 0.2, 0.35, 0.58]) offsets.push(o, -o);
+
+  function findAim(obs, me) {
+    const w = me.weapon;
+    if (w === 'laser' || w === 'rocket' || w === 'shotgun') {
+      for (const o of offsets) {
+        const a = me.angle + o;
+        if (w === 'laser' ? laserHits(obs, me, a) : w === 'rocket' ? rocketHits(obs, me, a) : shotgunHits(obs, me, a)) return a;
+      }
+    }
+    if (me.shellsLive < K.MAX_SHELLS) {
+      for (const o of offsets) if (good(trial(obs, me, me.angle + o, K.SHELL_SPEED, 75, K.SHELL_R))) return me.angle + o;
+    }
+    return null;
+  }
+
+  function chooseGoal(obs, me) {
+    const c = cellOf(me.x, me.y);
+    const blocked = new Set(obs.mines.map(m => cellOf(m.x, m.y)));
+    blocked.delete(c);
+    const mine = bfs(c, blocked);
+    if (!me.weapon) {
+      let best = null, bs = 16;
+      for (const p of obs.pickups) {
+        const pc = cellOf(p.x, p.y), d = mine[pc];
+        if (d >= 999) continue;
+        let rivals = 0;
+        for (const e of obs.enemies) if (!e.weapon && all[pc][cellOf(e.x, e.y)] < d - 1) rivals++;
+        const s = d + rivals * 5;
+        if (s < bs) { bs = s; best = p; }
+      }
+      if (best) return { pos: best, box: true, blocked };
+    }
+    let prey = null, ps = Infinity;
+    for (const e of obs.enemies) {
+      const ec = cellOf(e.x, e.y);
+      let s = mine[ec] >= 999 ? 100 + all[c][ec] : mine[ec];
+      if (e.frozen) s -= 8;
+      if (e.weapon) s += me.weapon ? 1 : 5;
+      for (const o of obs.enemies) if (o !== e && all[ec][cellOf(o.x, o.y)] <= 2) s += 1.5;
+      if (s < ps) { ps = s; prey = e; }
+    }
+    return prey ? { pos: prey, box: false, blocked } : null;
+  }
+
+  function navigate(me, goal) {
+    const c = cellOf(me.x, me.y), g = cellOf(goal.pos.x, goal.pos.y);
+    if (c === g) return goal.pos;
+    let d = bfs(g, goal.blocked);
+    if (d[c] >= 999) d = all[g];
+    const step = from => {
+      let b = from;
+      for (const n of adj[from]) if (d[n] < d[b]) b = n;
+      return b;
+    };
+    const n1 = step(c), n2 = step(n1);
+    const far = n1 === g ? goal.pos : centre(n2);
+    return clearLine(me, far, gTank) ? far : centre(n1);
   }
 
   return {
     tick(obs) {
       const me = obs.self;
-      const reach = H * (C.SHELL_SPEED + C.TANK_SPEED) + 30;
-      for (let t = 0; t < H; t++) slots[t].length = 0;
-      for (const s of obs.shells) {
-        if (Math.abs(s.x - me.x) > reach || Math.abs(s.y - me.y) > reach) continue;
-        const life = Math.min(H, s.ttl);
-        addThreat(trace(s.x, s.y, s.vx, s.vy, life), life, s.mine ? C.SELF_GRACE - s.age : 0, 0, 0, me);
+      for (const t of obs.tanks) {
+        const l = last[t.id];
+        if (l) vel[t.id] = { x: t.x - l.x, y: t.y - l.y };
+        last[t.id] = { x: t.x, y: t.y };
       }
-      // imagined shells along each nearby gun barrel, now and shortly
-      for (const e of obs.enemies) {
-        if (Math.hypot(e.x - me.x, e.y - me.y) > 240) continue;
-        const old = prev[e.id];
-        const spin = old ? wrap(e.angle - old.angle) : 0;
-        for (const lead of [0, 10]) {
-          const a = e.angle + spin * lead;
-          let x = e.x + Math.cos(a) * 14.5, y = e.y + Math.sin(a) * 14.5;
-          if (inWall(x, y)) { x = e.x; y = e.y; }
-          addThreat(trace(x, y, Math.cos(a) * C.SHELL_SPEED, Math.sin(a) * C.SHELL_SPEED, H - lead),
-            H - lead, 0, 1, lead, me);
+      if (!me.weapon) weaponSince = -1; else if (weaponSince < 0) weaponSince = obs.tick;
+      if (me.frozen) return { move: 0, turn: 0, fire: false, special: false };
+      const w = me.weapon;
+      buildThreats(obs);
+      fillPredictions(obs);
+
+      const want = { move: 0, turn: 0 };
+      const goal = chooseGoal(obs, me);
+
+      // the aim search is the costly part, so refresh it every third tick
+      if (obs.tick - aimTick >= 3 || w !== aimWeapon) {
+        aimAbs = findAim(obs, me);
+        aimTick = obs.tick; aimWeapon = w;
+      }
+      const aim = aimAbs === null ? null : wrap(aimAbs - me.angle);
+
+      if (goal) {
+        const wp = navigate(me, goal);
+        const err = wrap(Math.atan2(wp.y - me.y, wp.x - me.x) - me.angle);
+        want.turn = clamp(err / TR, -1, 1);
+        want.move = Math.abs(err) < 0.5 ? 1 : Math.abs(err) < 1.2 ? 0.45 : 0;
+        const e = goal.pos, d = dist(me, e);
+        if (!goal.box && d < 190 && clearLine(me, e, gShell)) {
+          const p = predict(e, d / K.SHELL_SPEED);
+          want.turn = clamp(wrap(Math.atan2(p.y - me.y, p.x - me.x) - me.angle) / TR, -1, 1);
+          want.move = d > 110 ? 0.6 : d < 60 ? -1 : 0;
+        }
+        // do not abandon a box run for a large aim correction
+        if (aim !== null && (!goal.box || Math.abs(aim) < 0.12)) {
+          want.turn = clamp(aim / TR, -1, 1);
+          if (!goal.box) want.move = Math.abs(aim) > 0.3 ? 0 : want.move * 0.5;
         }
       }
 
-      const wp = waypoint(obs);
+      const act = plan(me, want);
+      const pose = { x: me.x, y: me.y, a: me.angle };
+      drive(pose, act.move, act.turn);
+      const out = { move: act.move, turn: act.turn, fire: false, special: false };
 
-      let target = null, aim = 0, td = 230;
-      for (const e of obs.enemies) {
-        const d = Math.hypot(e.x - me.x, e.y - me.y);
-        if (d >= td || !clearLine(me.x, me.y, e.x, e.y)) continue;
-        const old = prev[e.id];
-        const vx = old ? e.x - old.x : 0, vy = old ? e.y - old.y : 0;
-        const t = Math.max(0, d - 14.5) / C.SHELL_SPEED;
-        target = { x: e.x, y: e.y, vx, vy };
-        aim = Math.atan2(e.y + vy * t * 0.7 - me.y, e.x + vx * t * 0.7 - me.x);
-        td = d;
+      if (w === 'laser') out.special = laserHits(obs, pose, pose.a);
+      else if (w === 'rocket') out.special = rocketHits(obs, pose, pose.a);
+      else if (w === 'shotgun') out.special = shotgunHits(obs, pose, pose.a);
+      else if (w === 'missile') {
+        out.special = obs.tick % 4 === 0 && missileOK(obs, me);
+        if (out.special) { out.move = 0; out.turn = 0; }
+      } else if (w === 'mine') {
+        const chased = obs.enemies.some(e => dist(e, me) < 120);
+        const junction = adj[cellOf(me.x, me.y)].length >= 3 && obs.tick - weaponSince > 240;
+        out.special = act.move > 0.3 && (chased || junction || obs.tick - weaponSince > 600);
       }
 
-      let best = null, bestScore = -Infinity;
-      const path = new Float64Array(H * 2);
-      for (const a of ACTIONS) {
-        const first = { x: me.x, y: me.y, a: me.angle };
-        let pen1 = 0, alive1 = H, midA = me.angle;
-        for (let t = 0; t < SEG; t++) {
-          stepTank(first, a[0], a[1], 1);
-          path[t * 2] = first.x; path[t * 2 + 1] = first.y;
-          if (t === 7) midA = first.a;
-          const p = check(t, first.x, first.y);
-          if (p < 0) { alive1 = t; break; }
-          pen1 += p;
-        }
-        for (const b of ACTIONS) {
-          let pen = pen1, alive = alive1;
-          const s = { x: first.x, y: first.y, a: first.a };
-          for (let t = SEG; t < H && alive === H; t += 2) {
-            const ox = s.x, oy = s.y;
-            stepTank(s, b[0], b[1], 2);
-            const mx = (ox + s.x) / 2, my = (oy + s.y) / 2;
-            path[t * 2] = mx; path[t * 2 + 1] = my;
-            path[t * 2 + 2] = s.x; path[t * 2 + 3] = s.y;
-            const p = check(t, mx, my);
-            if (p < 0) { alive = t; break; }
-            const q = check(t + 1, s.x, s.y);
-            if (q < 0) { alive = t + 1; break; }
-            pen += p + q;
-          }
-          let score = alive * 10000 - pen;
-          if (alive === H) {
-            const midX = path[42], midY = path[43];
-            score -= Math.hypot(wp.x - midX, wp.y - midY) * 1.3;
-            score -= Math.abs(wrap(Math.atan2(wp.y - midY, wp.x - midX) - midA)) * 3;
-            if (target) score -= Math.abs(wrap(aim - midA)) * (td < 150 ? 45 : 18);
-            for (const e of obs.enemies) {
-              const d = Math.hypot(e.x - midX, e.y - midY);
-              if (d < 80) score -= (80 - d) * 2;
-            }
-            if (a[0] === 0) score -= 3;
-          }
-          if (score > bestScore) {
-            bestScore = score;
-            best = { a, alive, path: path.slice() };
-          }
-          if (alive1 < H) break;
+      if (!out.special && me.cooldown <= 1 && me.shellsLive < K.MAX_SHELLS) {
+        const r = trial(obs, pose, pose.a, K.SHELL_SPEED, 100, K.SHELL_R);
+        // keep the last shells for close or certain shots
+        if (good(r) && (me.shellsLive < 3 || r.t < 40 || obs.tanks[r.id].frozen)) {
+          out.fire = true;
+          aimTick = -99;
         }
       }
-
-      let fire = false;
-      const limit = obs.enemies.length > 2 ? 3 : 4;
-      if (target && me.cooldown <= 1 && me.shellsLive < limit && best.alive === H) {
-        const s = { x: me.x, y: me.y, a: me.angle };
-        stepTank(s, best.a[0], best.a[1], 1);
-        const vx = Math.cos(s.a) * C.SHELL_SPEED, vy = Math.sin(s.a) * C.SHELL_SPEED;
-        let x = s.x + Math.cos(s.a) * 14.5, y = s.y + Math.sin(s.a) * 14.5;
-        if (!inWall(x, y)) {
-          const p = trace(x, y, vx, vy, H);
-          let hits = false, px = x, py = y;
-          for (let k = 0; k < H * 2 && !hits; k++) {
-            const qx = p[k * 2], qy = p[k * 2 + 1];
-            // stop at the first bounce: direct shots only
-            if (Math.abs(qx - px - vx / 2) > 0.01 || Math.abs(qy - py - vy / 2) > 0.01) break;
-            px = qx; py = qy;
-            const f = Math.min((k + 1) / 2, 30) * 0.7;
-            if (Math.hypot(qx - target.x - target.vx * f, qy - target.y - target.vy * f) < HIT - 3) hits = true;
-          }
-          if (hits) {
-            fire = true;
-            for (let k = C.SELF_GRACE * 2; k < H * 2; k++) {
-              const t = k >> 1;
-              if (Math.hypot(p[k * 2] - best.path[t * 2], p[k * 2 + 1] - best.path[t * 2 + 1]) < HIT + 3) {
-                fire = false;
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      prev = {};
-      for (const e of obs.enemies) prev[e.id] = { x: e.x, y: e.y, angle: e.angle };
-      return { move: best.a[0], turn: best.a[1], fire };
-    }
+      return out;
+    },
   };
 }

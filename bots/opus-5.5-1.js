@@ -1,278 +1,304 @@
-// Ricochet Sentinel by claude-opus-5-5
-// Simulates every nearby shell's bounces, then picks the move closest to its intent that a two-stage lookahead proves safe. It fires only at bank-shot angles that will hit an enemy without coming back to hit itself, and a per-tick time budget keeps every call well under the 20 ms limit.
+// Ricochet Sniper by claude-opus-5-5
+// Plans bank-shot ricochets by simulating every shell path. It dodges incoming projectiles with a short-horizon motion search, grabs weapon boxes it can reach first, and only uses a special weapon when a simulated hit is confirmed. Aim scanning is spread across ticks and work is time-capped so each tick stays cheap.
 function makeBot(info) {
-  const C = info.constants, M = info.maze, W = M.width, H = M.height, CS = M.cell, COLS = M.cols, ROWS = M.rows;
-  const TR = C.TANK_R, SR = C.SHELL_R, SS = C.SHELL_SPEED, TS = C.TANK_SPEED, TV = C.TANK_REVERSE, RATE = C.TURN_RATE;
-  const HITR = TR + SR;
-  const PI = Math.PI;
-  const now = (typeof performance !== 'undefined' && performance.now) ? () => performance.now() : () => Date.now();
-  function grid(r) {
-    const g = new Uint8Array(W * H);
-    for (const w of M.walls) {
-      const x0 = Math.max(0, Math.ceil(w.x - r - 0.5)), x1 = Math.min(W - 1, Math.floor(w.x + w.w + r - 0.5));
-      const y0 = Math.max(0, Math.ceil(w.y - r - 0.5)), y1 = Math.min(H - 1, Math.floor(w.y + w.h + r - 0.5));
-      for (let y = y0; y <= y1; y++) { const o = y * W; g.fill(1, o + x0, o + x1 + 1); }
-    }
-    return g;
+  const K = info.constants, Z = info.maze, CS = Z.cell, CO = Z.cols, RO = Z.rows, N = CO * RO, WL = Z.walls;
+  const TR = K.TANK_R, H = 44, PI = Math.PI;
+  const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+  const norm = a => { while (a > PI) a -= 2 * PI; while (a <= -PI) a += 2 * PI; return a; };
+  const now = () => Date.now();
+  const bk = [];
+  for (let r = 0; r < RO; r++) for (let c = 0; c < CO; c++) {
+    const x0 = c * CS - 20, y0 = r * CS - 20, x1 = (c + 1) * CS + 20, y1 = (r + 1) * CS + 20;
+    bk.push(WL.filter(w => w.x < x1 && w.x + w.w > x0 && w.y < y1 && w.y + w.h > y0));
   }
-  const SG = grid(SR), TG = grid(TR);
-  const bs = (x, y) => x < 0 || y < 0 || x >= W || y >= H || SG[(y | 0) * W + (x | 0)] === 1;
-  const bt = (x, y) => x < 0 || y < 0 || x >= W || y >= H || TG[(y | 0) * W + (x | 0)] === 1;
-  const nrm = (a) => { while (a > PI) a -= 2 * PI; while (a <= -PI) a += 2 * PI; return a; };
-  const clamp = (v) => v > 1 ? 1 : v < -1 ? -1 : v;
+  function wall(x, y, r) {
+    const c = Math.floor(x / CS), rw = Math.floor(y / CS);
+    if (c < 0 || rw < 0 || c >= CO || rw >= RO) return true;
+    const b = bk[rw * CO + c];
+    for (let i = 0; i < b.length; i++) {
+      const w = b[i];
+      const dx = x < w.x ? w.x - x : x > w.x + w.w ? x - w.x - w.w : 0;
+      const dy = y < w.y ? w.y - y : y > w.y + w.h ? y - w.y - w.h : 0;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+    return false;
+  }
+  const nb = [];
+  for (let r = 0; r < RO; r++) for (let c = 0; c < CO; c++) {
+    const o = Z.cells[r][c], i = r * CO + c, l = [];
+    if (!o.n && r > 0) l.push(i - CO); if (!o.s && r < RO - 1) l.push(i + CO);
+    if (!o.w && c > 0) l.push(i - 1); if (!o.e && c < CO - 1) l.push(i + 1);
+    nb.push(l);
+  }
+  const D = new Int16Array(N * N).fill(999);
+  for (let s = 0; s < N; s++) {
+    const q = [s]; D[s * N + s] = 0;
+    for (let h = 0; h < q.length; h++) { const u = q[h]; for (const v of nb[u]) if (D[s * N + v] === 999) { D[s * N + v] = D[s * N + u] + 1; q.push(v); } }
+  }
+  const cellOf = (x, y) => clamp(Math.floor(y / CS), 0, RO - 1) * CO + clamp(Math.floor(x / CS), 0, CO - 1);
+  const ccx = i => (i % CO) * CS + CS / 2, ccy = i => Math.floor(i / CO) * CS + CS / 2;
 
-  const T = 48, K = 8;
-  const ACTS = [[1, 0], [1, -1], [1, 1], [0, -1], [0, 1], [0, 0], [-1, 0], [-1, -1], [-1, 1]];
-
-  function trace(s) {
-    const P = new Float32Array(2 * T);
-    let x = s.x, y = s.y, vx = s.vx, vy = s.vy;
-    for (let t = 0; t < T; t++) {
+  function simProj(x, y, vx, vy, r, T, cb) {
+    for (let t = 1; t <= T; t++) {
       for (let h = 0; h < 2; h++) {
-        const nx = x + vx * 0.5; if (bs(nx, y)) vx = -vx; else x = nx;
-        const ny = y + vy * 0.5; if (bs(x, ny)) vy = -vy; else y = ny;
+        x += vx / 2; if (wall(x, y, r)) { x -= vx / 2; vx = -vx; }
+        y += vy / 2; if (wall(x, y, r)) { y -= vy / 2; vy = -vy; }
       }
-      P[2 * t] = x; P[2 * t + 1] = y;
+      if (cb(t, x, y)) return t;
     }
-    return P;
+    return 0;
   }
-
-  function tstep(st, m, tu) {
-    st.a = nrm(st.a + tu * RATE);
-    const sp = m >= 0 ? m * TS : m * TV;
-    const stuck = bt(st.x, st.y);
-    const nx = st.x + Math.cos(st.a) * sp;
-    if (stuck || !bt(nx, st.y)) st.x = nx;
-    const ny = st.y + Math.sin(st.a) * sp;
-    if (stuck || !bt(st.x, ny)) st.y = ny;
-  }
-
-  let rel = [];
-  function danger(x, y, t) {
-    let md = 1e12;
-    const i = 2 * (t - 1);
-    for (let k = 0; k < rel.length; k++) {
-      const s = rel[k];
-      if (s.from > t) continue;
-      const dx = s.P[i] - x, dy = s.P[i + 1] - y;
-      const d = dx * dx + dy * dy;
-      if (d < md) md = d;
+  let EN = [];
+  function enemyHit(t, x, y, rad) {
+    const tt = t < 20 ? t : 20;
+    for (let i = 0; i < EN.length; i++) {
+      const e = EN[i], dx = x - (e.x + e.vx * tt), dy = y - (e.y + e.vy * tt);
+      if (dx * dx + dy * dy < rad * rad) return true;
     }
-    return Math.sqrt(md) - HITR;
+    return false;
   }
-
-  function evalFirst(me, a1, full) {
-    const st = { x: me.x, y: me.y, a: me.angle };
-    let minc = 1e9;
-    for (let t = 1; t <= K; t++) {
-      tstep(st, a1[0], a1[1]);
-      const c = danger(st.x, st.y, t);
-      if (c < 1.5) return t;
-      if (c < minc) minc = c;
-    }
-    let best = -1;
-    const conts = full ? ACTS : [a1];
-    for (const a2 of conts) {
-      const s2 = { x: st.x, y: st.y, a: st.a };
-      let mc = minc, hit = 0;
-      for (let t = K + 1; t <= T; t++) {
-        tstep(s2, a2[0], a2[1]);
-        const c = danger(s2.x, s2.y, t);
-        if (c < 1.5) { hit = t; break; }
-        if (c < mc) mc = c;
-      }
-      const v = hit ? hit : 1000 + Math.min(mc, 40);
-      if (v > best) best = v;
-      if (best >= 1040) break;
-    }
-    return best;
+  function shellShot(x, y, a, T) {
+    const c = Math.cos(a), s = Math.sin(a), m = TR + K.SHELL_R + 1, mx = x + c * m, my = y + s * m;
+    if (wall(mx, my, K.SHELL_R)) return null;
+    let res = null;
+    simProj(mx, my, c * K.SHELL_SPEED, s * K.SHELL_SPEED, K.SHELL_R, T, (t, px, py) => {
+      if (t >= 5) { const dx = px - x, dy = py - y; if (dx * dx + dy * dy < 576) { res = { self: true, t }; return true; } }
+      if (enemyHit(t, px, py, 12)) { res = { self: false, t }; return true; }
+      return false;
+    });
+    return res;
   }
-
-  function shotEval(sx, sy, a, maxT, ens) {
-    const c = Math.cos(a), s = Math.sin(a);
-    let x = sx + c * (TR + SR + 1), y = sy + s * (TR + SR + 1);
-    if (bs(x, y)) { x = sx; y = sy; }
-    let vx = c * SS, vy = s * SS;
-    let hitT = -1, lim = maxT;
-    const selfR2 = (HITR + 6) * (HITR + 6), hr2 = (HITR - 1) * (HITR - 1);
-    for (let t = 1; t <= lim; t++) {
-      for (let h = 0; h < 2; h++) {
-        const nx = x + vx * 0.5; if (bs(nx, y)) vx = -vx; else x = nx;
-        const ny = y + vy * 0.5; if (bs(x, ny)) vy = -vy; else y = ny;
-      }
-      if (t >= 6) { const dx = x - sx, dy = y - sy; if (dx * dx + dy * dy < selfR2) return -1; }
-      if (hitT < 0) {
-        const k = t < 25 ? t : 25;
-        for (let j = 0; j < ens.length; j++) {
-          const e = ens[j];
-          const dx = x - (e.x + e.vx * k), dy = y - (e.y + e.vy * k);
-          if (dx * dx + dy * dy < hr2) { hitT = t; break; }
-        }
-        if (hitT > 0) lim = t + 30;
-      }
+  function laserShot(x, y, a) {
+    let c = Math.cos(a), s = Math.sin(a), px = x + c * (TR + 1), py = y + s * (TR + 1), b = 0;
+    if (wall(px, py, 0.5)) return null;
+    for (let d = 0; d < 1200; d += 3) {
+      px += c * 3; if (wall(px, py, 0.5)) { px -= c * 3; c = -c; b++; }
+      py += s * 3; if (wall(px, py, 0.5)) { py -= s * 3; s = -s; b++; }
+      if (b > 4) break;
+      for (let i = 0; i < EN.length; i++) { const e = EN[i], dx = px - e.x, dy = py - e.y; if (dx * dx + dy * dy < (TR - 1.5) * (TR - 1.5)) return { self: false }; }
+      if (b > 0) { const dx = px - x, dy = py - y; if (dx * dx + dy * dy < (TR + 5) * (TR + 5)) return { self: true }; }
     }
-    return hitT;
+    return null;
   }
-
-  const cells = M.cells;
-  function bfs(sc) {
-    const N = COLS * ROWS;
-    const dist = new Int16Array(N).fill(-1), par = new Int16Array(N).fill(-1);
-    const q = [sc]; dist[sc] = 0;
-    for (let i = 0; i < q.length; i++) {
-      const c = q[i], r = (c / COLS) | 0, cc = c % COLS, w = cells[r][cc];
-      const nb = [];
-      if (!w.n && r > 0) nb.push(c - COLS);
-      if (!w.s && r < ROWS - 1) nb.push(c + COLS);
-      if (!w.w && cc > 0) nb.push(c - 1);
-      if (!w.e && cc < COLS - 1) nb.push(c + 1);
-      for (const n of nb) if (dist[n] < 0) { dist[n] = dist[c] + 1; par[n] = c; q.push(n); }
+  function rocketShot(x, y, a) {
+    const c = Math.cos(a), s = Math.sin(a), m = TR + 4, mx = x + c * m, my = y + s * m;
+    for (let t = 1; t <= 100; t++) {
+      const px = mx + c * 5 * t, py = my + s * 5 * t;
+      if (px < 0 || py < 0 || px > Z.width || py > Z.height) break;
+      if (enemyHit(t, px, py, 12)) return t;
     }
-    return { dist, par };
+    return 0;
   }
-  const cellOf = (x, y) => Math.min(ROWS - 1, Math.max(0, (y / CS) | 0)) * COLS + Math.min(COLS - 1, Math.max(0, (x / CS) | 0));
+  function shotgunShot(x, y, a) {
+    let hits = 0, self = false;
+    for (let i = 0; i < 7; i++) {
+      const pa = a - 0.3 + 0.1 * i, c = Math.cos(pa), s = Math.sin(pa), m = TR + 3;
+      const mx = x + c * m, my = y + s * m;
+      if (wall(mx, my, 2)) continue;
+      simProj(mx, my, c * 3.6, s * 3.6, 2, 70, (t, px, py) => {
+        if (t >= 6) { const dx = px - x, dy = py - y; if (dx * dx + dy * dy < 400) { self = true; return true; } }
+        if (enemyHit(t, px, py, 12)) { hits++; return true; }
+        return false;
+      });
+    }
+    return self ? 0 : hits;
+  }
 
   const prev = {};
-  let aimAngle = null, aimTick = -99, aimPhase = 0;
-  let lastPos = null, lastPosTick = 0, unstick = 0, unstickTurn = 1;
+  const NA = 32, angS = new Float32Array(NA).fill(1e9), angL = new Uint8Array(NA);
+  let stuckT = 0, unstick = 0, lx = 0, ly = 0, heldSince = 0, lastW = null;
+  const acts = [[1, -1], [1, 0], [1, 1], [0, -1], [0, 0], [0, 1], [-1, -1], [-1, 0], [-1, 1]];
 
-  function core(obs, t0) {
+  function run(obs) {
+    const t0 = now();
     const me = obs.self;
-    const ens = obs.enemies.map((e) => {
-      const p = prev[e.id];
-      let vx = p ? e.x - p.x : 0, vy = p ? e.y - p.y : 0;
-      if (vx * vx + vy * vy > 4) { vx = 0; vy = 0; }
-      return { id: e.id, x: e.x, y: e.y, vx, vy };
+    if (me.frozen) return { move: 0, turn: 0, fire: false, special: false };
+    const T = obs.tick, w = me.weapon;
+    if (w !== lastW) { heldSince = T; lastW = w; angL.fill(0); }
+    EN = obs.enemies.filter(e => e.alive).map(e => {
+      const p = prev[e.id]; let vx = 0, vy = 0;
+      if (p && !e.frozen) { vx = e.x - p.x; vy = e.y - p.y; if (vx * vx + vy * vy > 9) vx = vy = 0; }
+      return { id: e.id, x: e.x, y: e.y, a: e.angle, vx, vy, c: cellOf(e.x, e.y) };
     });
-    for (const e of obs.enemies) prev[e.id] = { x: e.x, y: e.y };
-    const warm = obs.tick <= 3;
+    for (const e of obs.tanks) prev[e.id] = { x: e.x, y: e.y };
+    const mc = cellOf(me.x, me.y);
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
-    // relevant shells (closest 14)
-    const R = T * (SS + TS) + 30;
-    const cand = [];
+    // ---------- threats ----------
+    let thr = [];
+    const addThr = (rad, hard, fill) => {
+      const p = new Float32Array(2 * (H + 1)).fill(NaN); fill(p);
+      let md = 1e9;
+      for (let t = 1; t <= H; t++) { const x = p[2 * t]; if (x === x) { const dx = x - me.x, dy = p[2 * t + 1] - me.y, d = dx * dx + dy * dy; if (d < md) md = d; } }
+      if (md < 120 * 120) thr.push({ p, rad, hard, md: hard ? md : md + 1e5 });
+    };
     for (const s of obs.shells) {
-      const dx = s.x - me.x, dy = s.y - me.y, d = dx * dx + dy * dy;
-      if (d > R * R) continue;
-      cand.push({ s, d });
+      if (Math.hypot(s.x - me.x, s.y - me.y) > 3.6 * H + 60) continue;
+      const r = s.kind === 'pellet' ? K.PELLET_R : K.SHELL_R;
+      const life = Math.min(H, s.ttl != null ? s.ttl : H);
+      const own = s.owner === me.id;
+      addThr(TR + r, true, p => simProj(s.x, s.y, s.vx, s.vy, r, life, (t, x, y) => {
+        if (!(own && s.age + t < K.SELF_GRACE)) { p[2 * t] = x; p[2 * t + 1] = y; } return false;
+      }));
     }
-    cand.sort((a, b) => a.d - b.d);
-    rel = [];
-    for (let i = 0; i < cand.length && i < 14; i++) {
-      const s = cand[i].s;
-      rel.push({ P: trace(s), from: s.mine ? Math.max(1, 6 - s.age) : 1 });
+    for (const r of obs.rockets) {
+      if (r.owner === me.id && r.age < 8) continue;
+      addThr(TR + K.ROCKET_R, true, p => { for (let t = 1; t <= H; t++) { p[2 * t] = r.x + r.vx * t; p[2 * t + 1] = r.y + r.vy * t; } });
     }
-
-    // aim search (time-budgeted)
-    const near = ens.filter((e) => { const dx = e.x - me.x, dy = e.y - me.y; return dx * dx + dy * dy < 380 * 380; });
-    if (!warm && (obs.tick - aimTick >= 3 || aimAngle === null)) {
-      aimTick = obs.tick; aimAngle = null;
-      if (near.length) {
-        let bestS = 1e9;
-        const angs = [];
-        for (const e of near) {
-          const a0 = Math.atan2(e.y - me.y, e.x - me.x);
-          angs.push(a0, a0 + 0.03, a0 - 0.03);
+    for (const m of obs.missiles) {
+      if (m.owner === me.id) continue;
+      addThr(TR + K.MISSILE_R, true, p => {
+        let x = m.x, y = m.y, a = Math.atan2(m.vy, m.vx);
+        for (let t = 1; t <= H; t++) {
+          if (m.target === me.id) a += clamp(norm(Math.atan2(me.y - y, me.x - x) - a), -0.12, 0.12);
+          x += Math.cos(a) * K.MISSILE_SPEED; y += Math.sin(a) * K.MISSILE_SPEED;
+          if (wall(x, y, K.MISSILE_R)) break;
+          p[2 * t] = x; p[2 * t + 1] = y;
         }
-        aimPhase = (aimPhase + 1) & 1;
-        for (let k = 0; k < 36; k++) angs.push(-PI + (2 * k + aimPhase) * PI / 36);
-        for (const a of angs) {
-          if (now() - t0 > 5) break;
-          const ht = shotEval(me.x, me.y, a, 100, near);
-          if (ht < 0) continue;
-          const sc = ht + Math.abs(nrm(a - me.angle)) / RATE * 1.2;
-          if (sc < bestS) { bestS = sc; aimAngle = a; }
-        }
-      }
+      });
     }
+    for (const e of EN) {
+      if (dist(e, me) > 240) continue;
+      const c = Math.cos(e.a), s = Math.sin(e.a), mx = e.x + c * 14.5, my = e.y + s * 14.5;
+      if (wall(mx, my, 2.5)) continue;
+      addThr(TR + 2.5, false, p => simProj(mx, my, c * 3.2, s * 3.2, 2.5, H, (t, x, y) => { p[2 * t] = x; p[2 * t + 1] = y; return false; }));
+    }
+    if (thr.length > 10) { thr.sort((a, b) => a.md - b.md); thr = thr.slice(0, 10); }
+    const mines = obs.mines.filter(m => Math.hypot(m.x - me.x, m.y - me.y) < 150);
 
-    let dm = 0, dt = 0;
-    if (lastPos === null || obs.tick - lastPosTick >= 40) {
-      if (lastPos && unstick <= 0 && aimAngle === null) {
-        const dx = me.x - lastPos.x, dy = me.y - lastPos.y;
-        if (dx * dx + dy * dy < 16) { unstick = 25; unstickTurn = Math.random() < 0.5 ? -1 : 1; }
-      }
-      lastPos = { x: me.x, y: me.y }; lastPosTick = obs.tick;
+    // ---------- aim search (spread across ticks) ----------
+    for (let i = T % 4; i < NA; i += 4) {
+      const a = -PI + i * 2 * PI / NA;
+      angS[i] = 1e9; angL[i] = 0;
+      if (w === 'laser') { const r = laserShot(me.x, me.y, a); if (r && !r.self) angL[i] = 1; }
+      if (me.shellsLive < 5) { const r = shellShot(me.x, me.y, a, 120); if (r && !r.self) angS[i] = r.t; }
     }
-    if (aimAngle !== null) {
-      const d = nrm(aimAngle - me.angle);
-      dt = clamp(d / RATE); dm = 0;
-    } else if (unstick > 0) {
-      unstick--; dm = -1; dt = unstickTurn;
-    } else if (ens.length) {
-      const sc = cellOf(me.x, me.y);
-      const { dist, par } = bfs(sc);
-      let tgt = null, bd = 1e9;
-      for (const e of ens) {
-        const c = cellOf(e.x, e.y);
-        const d = dist[c] < 0 ? 999 : dist[c];
-        if (d < bd) { bd = d; tgt = e; }
-      }
-      const tc = cellOf(tgt.x, tgt.y);
-      if (bd <= 1 || dist[tc] < 0) {
-        const d = nrm(Math.atan2(tgt.y - me.y, tgt.x - me.x) - me.angle);
-        dt = clamp(d / RATE); dm = 0;
-      } else {
-        let cur = tc, guard = 0;
-        while (par[cur] !== sc && par[cur] >= 0 && guard++ < 200) cur = par[cur];
-        const cr = (sc / COLS) | 0, ccol = sc % COLS;
-        const nr = (cur / COLS) | 0, ncol = cur % COLS;
-        const cx = (ccol + 0.5) * CS, cy = (cr + 0.5) * CS;
-        const dc = ncol - ccol;
-        const lat = dc !== 0 ? me.y - cy : me.x - cx;
-        let wx = (ncol + 0.5) * CS, wy = (nr + 0.5) * CS;
-        if (Math.abs(lat) > 12) { wx = cx; wy = cy; }
-        const d = nrm(Math.atan2(wy - me.y, wx - me.x) - me.angle);
-        dt = clamp(d / RATE);
-        const ad = Math.abs(d);
-        dm = ad < 0.5 ? 1 : ad < 1.2 ? 0.4 : 0;
-      }
+    let aim = null, best = 1e9;
+    for (let i = 0; i < NA; i++) {
+      const a = -PI + i * 2 * PI / NA, tt = Math.abs(norm(a - me.angle)) / K.TURN_RATE * 1.3;
+      if (angL[i] && w === 'laser' && tt - 40 < best) { best = tt - 40; aim = a; }
+      if (me.shellsLive < 5 && angS[i] + tt < best) { best = angS[i] + tt; aim = a; }
     }
+    const near = EN.slice().sort((a, b) => dist(a, me) - dist(b, me)).slice(0, 3);
+    for (const e of near) {
+      const d = dist(e, me);
+      if (d > 500) continue;
+      const a = Math.atan2(e.y - me.y, e.x - me.x), tt = Math.abs(norm(a - me.angle)) / K.TURN_RATE * 1.3;
+      if (me.shellsLive < 5) { const r = shellShot(me.x, me.y, a, 120); if (r && !r.self && r.t + tt < best) { best = r.t + tt; aim = a; } }
+      if (w === 'laser' && tt - 40 < best) { const r = laserShot(me.x, me.y, a); if (r && !r.self) { best = tt - 40; aim = a; } }
+      if (w === 'rocket' && d < 400) {
+        const lt = Math.min(d / 5, 20), ra = Math.atan2(e.y + e.vy * lt - me.y, e.x + e.vx * lt - me.x);
+        const rt = Math.abs(norm(ra - me.angle)) / K.TURN_RATE * 1.3, r = rocketShot(me.x, me.y, ra);
+        if (r && rt + r - 40 < best) { best = rt + r - 40; aim = ra; }
+      }
+      if (w === 'shotgun' && d < 120 && tt - 30 < best && shotgunShot(me.x, me.y, a) > 0) { best = tt - 30; aim = a; }
+    }
+    if (best > 130) aim = null;
 
-    // dodge selection
-    let act = [dm, dt];
-    if (rel.length) {
-      const cands = [act].concat(ACTS);
-      const vals = [];
-      for (let i = 0; i < cands.length; i++) {
-        const full = now() - t0 < 10;
-        vals.push(evalFirst(me, cands[i], full));
-      }
-      if (vals[0] < 1004) {
-        let bi = -1, bc = 1e9;
-        for (let i = 1; i < cands.length; i++) {
-          if (vals[i] < 1004) continue;
-          const c = Math.abs(cands[i][0] - dm) + Math.abs(cands[i][1] - dt) * 0.7;
-          if (c < bc) { bc = c; bi = i; }
+    // ---------- preferred action ----------
+    const steer = (gx, gy) => {
+      const da = norm(Math.atan2(gy - me.y, gx - me.x) - me.angle), ad = Math.abs(da);
+      return [ad < 0.4 ? 1 : ad < 1.0 ? 0.4 : 0, clamp(da / K.TURN_RATE, -1, 1)];
+    };
+    const toCell = g => {
+      if (mc === g) return steer(ccx(g), ccy(g));
+      let bn = -1;
+      for (const n of nb[mc]) if (D[n * N + g] < D[mc * N + g]) { bn = n; break; }
+      if (bn < 0) return [0, 0];
+      return steer(ccx(bn), ccy(bn));
+    };
+    let pref = null, goalPk = null, gpd = 99;
+    if (!w) for (const pk of obs.pickups) {
+      const pc = cellOf(pk.x, pk.y), md = D[mc * N + pc];
+      let ed = 999; for (const e of EN) ed = Math.min(ed, D[e.c * N + pc]);
+      if ((md <= ed || md <= 1) && md < gpd && md < 20) { gpd = md; goalPk = pk; }
+    }
+    if (aim !== null && !(goalPk && gpd <= 2)) {
+      pref = [0, clamp(norm(aim - me.angle) / K.TURN_RATE, -1, 1)];
+    } else if (goalPk) {
+      const pc = cellOf(goalPk.x, goalPk.y);
+      pref = pc === mc ? steer(goalPk.x, goalPk.y) : toCell(pc);
+    } else if (EN.length) {
+      let ne = null, nd = 1e9;
+      for (const e of EN) { const d = D[mc * N + e.c] * 64 + dist(e, me) * 0.1; if (d < nd) { nd = d; ne = e; } }
+      if (D[mc * N + ne.c] > 2) pref = toCell(ne.c);
+      else pref = [0, clamp(norm(Math.atan2(ne.y - me.y, ne.x - me.x) - me.angle) / K.TURN_RATE, -1, 1)];
+    } else pref = [0, 0];
+    if (unstick > 0) { unstick--; pref = [-1, 1]; }
+    else if (pref[0] > 0.5) {
+      if (Math.hypot(me.x - lx, me.y - ly) < 0.3) { if (++stuckT > 20) { unstick = 25; stuckT = 0; } } else stuckT = 0;
+    } else stuckT = 0;
+    lx = me.x; ly = me.y;
+
+    // ---------- dodge evaluation ----------
+    function evalSeq(a1, a2) {
+      let x = me.x, y = me.y, a = me.angle, hard = 0, soft = 0, clr = 999;
+      for (let t = 1; t <= H; t++) {
+        const ac = t <= 10 ? a1 : a2;
+        a += ac[1] * K.TURN_RATE;
+        const sp = ac[0] > 0 ? ac[0] * K.TANK_SPEED : ac[0] * K.TANK_REVERSE;
+        if (sp !== 0) {
+          const nx = x + Math.cos(a) * sp; if (!wall(nx, y, TR - 0.5)) x = nx;
+          const ny = y + Math.sin(a) * sp; if (!wall(x, ny, TR - 0.5)) y = ny;
         }
-        if (bi < 0) {
-          for (let i = 1; i < cands.length; i++) {
-            if (vals[i] < 1000) continue;
-            const c = -vals[i] * 2 + Math.abs(cands[i][0] - dm) + Math.abs(cands[i][1] - dt) * 0.7;
-            if (c < bc) { bc = c; bi = i; }
+        for (let k = 0; k < thr.length; k++) {
+          const th = thr[k], px = th.p[2 * t]; if (px !== px) continue;
+          const dx = px - x, dy = th.p[2 * t + 1] - y, d2 = dx * dx + dy * dy, rr = th.rad + 2.5;
+          if (d2 < rr * rr) { if (th.hard) { if (!hard) hard = t; } else if (!soft) soft = t; }
+          else if (th.hard && d2 < 3600) clr = Math.min(clr, (Math.sqrt(d2) - th.rad) + t * 0.3);
+        }
+        for (const m of mines) {
+          if (m.armed || m.armsIn <= t) { const dx = m.x - x, dy = m.y - y; if (dx * dx + dy * dy < 34 * 34 && !hard) hard = t; }
+        }
+        if (hard) break;
+      }
+      return { hard, soft, clr };
+    }
+    let act = pref;
+    if (thr.length || mines.length) {
+      const pr = evalSeq(pref, pref);
+      if (pr.hard || pr.soft || pr.clr < 10) {
+        const score = (r, a1) => (r.hard ? (H + 1 - r.hard) * 1000 : 0) + (r.soft ? (H + 1 - r.soft) * 30 : 0) - Math.min(r.clr, 40) * 0.5 + (Math.abs(a1[0] - pref[0]) + Math.abs(a1[1] - pref[1])) * 4;
+        let bs = score(pr, pref);
+        const firsts = acts.concat([pref]);
+        outer: for (const a1 of firsts) {
+          for (const a2 of [a1, pref, [1, 0], [-1, 0]]) {
+            if (now() - t0 > 9) break outer;
+            const r = evalSeq(a1, a2), s = score(r, a1);
+            if (s < bs) { bs = s; act = a1; }
           }
         }
-        if (bi < 0) {
-          let bv = -1;
-          for (let i = 0; i < cands.length; i++) if (vals[i] > bv) { bv = vals[i]; bi = i; }
-        }
-        act = cands[bi];
       }
     }
 
-    let fire = false;
-    if (!warm && me.shellsLive < C.MAX_SHELLS && me.cooldown <= 1 && near.length && now() - t0 < 14) {
-      const st = { x: me.x, y: me.y, a: me.angle };
-      tstep(st, act[0], act[1]);
-      const ht = shotEval(st.x, st.y, st.a, 110, near);
-      if (ht > 0) fire = true;
+    // ---------- post pose, firing ----------
+    const move = act[0], turn = act[1];
+    const pa = norm(me.angle + turn * K.TURN_RATE), sp = move > 0 ? move * K.TANK_SPEED : move * K.TANK_REVERSE;
+    let px = me.x, py = me.y;
+    { const nx = px + Math.cos(pa) * sp; if (!wall(nx, py, TR - 0.5)) px = nx; const ny = py + Math.sin(pa) * sp; if (!wall(px, ny, TR - 0.5)) py = ny; }
+    let fire = false, special = false;
+    if (me.cooldown <= 0 && me.shellsLive < 5 && now() - t0 < 14) {
+      const r = shellShot(px, py, pa, 120);
+      if (r && !r.self && (r.t <= 60 || (r.t <= 120 && me.shellsLive < 3))) fire = true;
     }
-    return { move: act[0], turn: act[1], fire };
+    if (now() - t0 < 15) {
+      if (w === 'laser') { const r = laserShot(px, py, pa); if (r && !r.self) special = true; }
+      else if (w === 'rocket') { if (rocketShot(px, py, pa)) special = true; }
+      else if (w === 'shotgun') { if (EN.some(e => dist(e, me) < 140)) { const h = shotgunShot(px, py, pa); if (h >= 2 || (h >= 1 && EN.some(e => dist(e, me) < 70))) special = true; } }
+      else if (w === 'missile') {
+        let nd = 999; for (const e of EN) nd = Math.min(nd, D[mc * N + e.c]);
+        const quiet = !thr.some(t => t.hard) && !obs.shells.some(s => Math.hypot(s.x - me.x, s.y - me.y) < 220);
+        if (nd <= 7 && quiet && !wall(px + Math.cos(pa) * 30, py + Math.sin(pa) * 30, 5)) special = true;
+      } else if (w === 'mine') {
+        let ce = 1e9; for (const e of EN) ce = Math.min(ce, dist(e, me));
+        if ((ce < 150 && move > 0.3) || (T - heldSince > 1500 && nb[mc].length === 2 && ce > 100)) special = true;
+      }
+    }
+    return { move, turn, fire, special };
   }
-
   return {
     tick(obs) {
-      const t0 = now();
-      try { return core(obs, t0); } catch (e) { return { move: 0, turn: 0, fire: false }; }
+      try { return run(obs); } catch (e) { return { move: 0, turn: 0, fire: false, special: false }; }
     },
   };
 }

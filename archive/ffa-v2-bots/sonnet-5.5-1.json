@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-1",
+  "model": "claude-sonnet-5-5",
+  "name": "Bank Shot",
+  "strategy": "Simulates every nearby ricochet to pick a safe one- or two-stage manoeuvre, steering clear of likely enemy shots. Fires only when a simulated (possibly banked) shell hits a predicted target without returning to its own path, with a time budget that keeps each tick fast.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 363
+}

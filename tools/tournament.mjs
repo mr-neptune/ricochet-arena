@@ -5,12 +5,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { C, rng, setupArena, mazeInfo, playRound } from '../engine/game.js';
 import { loadBot } from './sandbox.mjs';
 
-const RECORD_EVERY = 3;
+const RECORD_EVERY = 3; // frames are compact already (see playRound)
 
 // ---------- worker: plays rounds it is handed ----------
 if (!isMainThread) {
@@ -23,22 +24,6 @@ if (!isMainThread) {
     const info = mazeInfo(arena);
     const ctrls = job.bots.map((id, k) => bot(id).newRound(info, job.seed * 16 + k));
     const r = playRound(arena, ctrls, { recordEvery: RECORD_EVERY });
-    // compact frames: half-pixel positions, centiradian angles
-    const frames = r.frames.map((f) => {
-      const g = [f[0]];
-      const n = job.bots.length;
-      for (let i = 0; i < n; i++) {
-        const o = 1 + i * 4;
-        g.push(Math.round(f[o] / 5), Math.round(f[o + 1] / 5), Math.round(f[o + 2] / 10), f[o + 3]);
-      }
-      const s0 = 1 + n * 4;
-      g.push(f[s0]);
-      for (let j = 0; j < f[s0]; j++) {
-        const o = s0 + 1 + j * 4;
-        g.push(f[o], f[o + 1], Math.round(f[o + 2] / 5), Math.round(f[o + 3] / 5));
-      }
-      return g;
-    });
     const summary = {
       id: job.id,
       seed: job.seed,
@@ -47,9 +32,10 @@ if (!isMainThread) {
       reason: r.reason,
       tanks: r.tanks,
     };
+    // replays are gzipped; the viewer inflates them with DecompressionStream
     fs.writeFileSync(
-      path.join(outDir, 'games', `${String(job.id).padStart(3, '0')}.json`),
-      JSON.stringify({ ...summary, walls: arena.walls, frames, events: r.events.filter((e) => e.type === 'hit') }),
+      path.join(outDir, 'games', `${String(job.id).padStart(3, '0')}.json.gz`),
+      zlib.gzipSync(JSON.stringify({ ...summary, walls: arena.walls, frames: r.frames, events: r.events.filter((e) => e.type !== 'error') }), { level: 9 }),
     );
     parentPort.postMessage(summary);
   });
@@ -134,7 +120,7 @@ async function main() {
 
   // standings
   const table = Object.fromEntries(
-    metas.map((m) => [m.id, { id: m.id, model: m.model, rounds: 0, points: 0, wins: 0, soleWins: 0, kills: 0, deaths: 0, selfKills: 0, survivalTicks: 0 }]),
+    metas.map((m) => [m.id, { id: m.id, model: m.model, rounds: 0, points: 0, wins: 0, soleWins: 0, kills: 0, deaths: 0, selfKills: 0, survivalTicks: 0, pickups: 0, specials: 0, killsBy: {} }]),
   );
   for (const g of results) {
     const n = g.bots.length;
@@ -151,6 +137,12 @@ async function main() {
       if (t.diedAt !== null) row.deaths++;
       if (t.selfKill) row.selfKills++;
       row.survivalTicks += t.diedAt ?? g.ticks;
+      row.pickups += t.pickups;
+      row.specials += t.specials;
+      if (t.killedBy !== null && t.killedBy !== i) {
+        const k = table[g.bots[t.killedBy]].killsBy;
+        k[t.cause] = (k[t.cause] || 0) + 1;
+      }
     });
   }
   const r2 = (x) => Math.round(x * 100) / 100;
@@ -164,13 +156,20 @@ async function main() {
     .sort((a, b) => b.avgPoints - a.avgPoints || b.kills - a.kills);
   const models = {};
   for (const r of standings) {
-    const m = (models[r.model] ??= { model: r.model, bots: 0, rounds: 0, points: 0, wins: 0, soleWins: 0, kills: 0, selfKills: 0 });
+    const m = (models[r.model] ??= { model: r.model, bots: 0, rounds: 0, points: 0, wins: 0, soleWins: 0, kills: 0, selfKills: 0, pickups: 0, specials: 0, killsBy: {} });
     m.bots++;
-    for (const k of ['rounds', 'points', 'wins', 'soleWins', 'kills', 'selfKills']) m[k] += r[k];
+    for (const k of ['rounds', 'points', 'wins', 'soleWins', 'kills', 'selfKills', 'pickups', 'specials']) m[k] += r[k];
+    for (const [k, v] of Object.entries(r.killsBy)) m.killsBy[k] = (m.killsBy[k] || 0) + v;
   }
   const modelStandings = Object.values(models)
     .map((m) => ({ ...m, avgPoints: r2(m.points / Math.max(1, m.rounds)), avgKills: r2(m.kills / Math.max(1, m.rounds)) }))
     .sort((a, b) => b.avgPoints - a.avgPoints);
+  // how tanks died, including self-kills
+  const causes = {};
+  for (const g of results) for (const t of g.tanks) if (t.cause) {
+    const key = t.selfKill ? `${t.cause} (own)` : t.cause;
+    causes[key] = (causes[key] || 0) + 1;
+  }
   // who killed whom
   const killMatrix = {};
   for (const g of results) {
@@ -196,6 +195,7 @@ async function main() {
         standings,
         models: modelStandings,
         kills: killMatrix,
+        causes,
       },
       null,
       1,

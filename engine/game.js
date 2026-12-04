@@ -16,9 +16,41 @@ export const C = Object.freeze({
   MAX_SHELLS: 5, // live shells per tank
   FIRE_COOLDOWN: 12, // ticks between shots
   SELF_GRACE: 6, // ticks after firing during which a shell cannot hit its owner
-  MAX_TICKS: 5400, // 90 s at 60 ticks/s, then every survivor shares the win
+  MAX_TICKS: 18000, // 5 min at 60 ticks/s, then every survivor shares the win
   TICKS_PER_SECOND: 60,
+  // weapon boxes
+  PICKUP_FIRST: 300, // tick of the first box
+  PICKUP_GAP_MIN: 240, // ticks between boxes, uniform in [min, max]
+  PICKUP_GAP_MAX: 480,
+  MAX_PICKUPS: 4, // boxes on the map at once
+  PICKUP_R: 8, // a tank collects a box when centres are within TANK_R + PICKUP_R
+  PICKUP_CLEARANCE: 128, // boxes spawn at least this far from every living tank
+  // laser: instant beam
+  LASER_RANGE: 1200,
+  LASER_BOUNCES: 4,
+  // GPS missile: guided through the maze; its owner is frozen while it flies
+  MISSILE_SPEED: 2.4,
+  MISSILE_TURN: 0.12, // radians per tick
+  MISSILE_LIFE: 720,
+  MISSILE_R: 4,
+  MISSILE_GRACE: 45, // ticks before it can hit its owner
+  // shotgun
+  PELLETS: 7,
+  PELLET_SPREAD: 0.6, // total fan angle in radians
+  PELLET_SPEED: 3.6,
+  PELLET_LIFE: 70,
+  PELLET_R: 2,
+  // mine
+  MINE_ARM: 90, // ticks after dropping before it can trigger
+  MINE_TRIGGER: 17, // a tank centre this close to an armed mine sets it off
+  MINE_BLAST: 30, // every tank centre within this radius dies
+  // rocket: straight line, passes through walls
+  ROCKET_SPEED: 5,
+  ROCKET_R: 3,
+  ROCKET_GRACE: 8,
 });
+
+export const WEAPONS = Object.freeze(['laser', 'missile', 'shotgun', 'mine', 'rocket']);
 
 export const WIDTH = C.COLS * C.CELL;
 export const HEIGHT = C.ROWS * C.CELL;
@@ -221,7 +253,7 @@ export function setupArena(seed, n = 2) {
   const cells = makeMaze(rand);
   const walls = wallRects(cells);
   const spawns = pickSpawns(cells, n, rand);
-  return { cells, walls, spawns };
+  return { cells, walls, spawns, seed };
 }
 
 // Public description of the maze handed to bots at start-up.
@@ -237,79 +269,281 @@ export function mazeInfo(arena) {
   };
 }
 
+const KIND = { shell: 0, pellet: 1, missile: 2, rocket: 3 };
+const wrapAngle = (a) => {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a <= -Math.PI) a += 2 * Math.PI;
+  return a;
+};
+const cellOf = (x, y) => [
+  Math.max(0, Math.min(C.ROWS - 1, Math.floor(y / C.CELL))),
+  Math.max(0, Math.min(C.COLS - 1, Math.floor(x / C.CELL))),
+];
+
 /**
- * Run one free-for-all round. controllers[i].act(obs) -> { move, turn, fire }
+ * Run one free-for-all round. controllers[i].act(obs) -> { move, turn, fire, special }
  * (may throw; treated as idle). The round ends when at most one tank is left
  * or time runs out.
- * Returns { ticks, reason, frames, events, tanks: [{ diedAt, place, kills, killedBy, selfKill, shots, errors }] }.
+ *
+ * Returns { ticks, reason, frames, events, tanks: [{ diedAt, place, kills, killedBy, cause, selfKill, shots, specials, errors }] }.
  * place: 1 = sole survivor; survivors at the time limit share place 1;
  * tanks that die on the same tick share a place.
- * frames are recorded every `recordEvery` ticks (and on every death tick):
- * [tick, (x*10, y*10, angle*1000, alive) per tank, shellCount, (id, owner, x*10, y*10) per shell]
+ *
+ * frames are recorded every `recordEvery` ticks and on every tick with a death:
+ * [tick, (x*2, y*2, angle*100, alive, weaponCode, frozen) per tank,
+ *  projectileCount, (id, owner, kind, x*2, y*2) per projectile]
+ * weaponCode: 0 none, else 1 + index in WEAPONS. kind: 0 shell, 1 pellet, 2 missile, 3 rocket.
+ * events carry spawns, pickups, lasers, mines and hits for the viewer.
  */
-export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
-  const { walls } = arena;
+export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
+  const { walls, cells } = arena;
   const n = controllers.length;
-  const tanks = arena.spawns.slice(0, n).map((s, i) => ({ id: i, x: s.x, y: s.y, angle: s.angle, cooldown: 0, alive: true }));
-  const out = tanks.map(() => ({ diedAt: null, place: null, kills: 0, killedBy: null, selfKill: false, shots: 0, errors: 0 }));
-  let shells = [];
-  let nextShellId = 1;
+  const rand = rng((arena.seed ?? 1) * 7919 + 17); // weapon-box schedule, independent of the bots
+  const tanks = arena.spawns.slice(0, n).map((s, i) => ({ id: i, x: s.x, y: s.y, angle: s.angle, cooldown: 0, alive: true, weapon: null }));
+  const out = tanks.map(() => ({ diedAt: null, place: null, kills: 0, killedBy: null, cause: null, selfKill: false, shots: 0, pickups: 0, specials: 0, errors: 0 }));
+  let projectiles = []; // shells, pellets, missiles, rockets
+  let pickups = [];
+  let mines = [];
+  let nextId = 1;
+  let nextPickupAt = C.PICKUP_FIRST;
   const frames = [];
   const events = [];
   let tick = 0;
   let reason = 'timeout';
 
+  const frozen = (i) => projectiles.some((p) => p.kind === 'missile' && p.owner === i);
+  const weaponCode = (w) => (w ? WEAPONS.indexOf(w) + 1 : 0);
   const record = () => {
     const f = [tick];
-    for (const t of tanks) f.push(Math.round(t.x * 10), Math.round(t.y * 10), Math.round(t.angle * 1000), t.alive ? 1 : 0);
-    f.push(shells.length);
-    for (const s of shells) f.push(s.id, s.owner, Math.round(s.x * 10), Math.round(s.y * 10));
+    for (const t of tanks) f.push(Math.round(t.x * 2), Math.round(t.y * 2), Math.round(t.angle * 100), t.alive ? 1 : 0, weaponCode(t.weapon), frozen(t.id) ? 1 : 0);
+    f.push(projectiles.length);
+    for (const p of projectiles) f.push(p.id, p.owner, KIND[p.kind], Math.round(p.x * 2), Math.round(p.y * 2));
     frames.push(f);
   };
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
 
-  record();
-  for (tick = 1; tick <= C.MAX_TICKS; tick++) {
-    const alive = tanks.filter((t) => t.alive);
-    // 1. ask every living controller for an action (simultaneous moves)
-    const actions = tanks.map((t, i) => {
-      if (!t.alive) return null;
-      const enemies = alive.filter((e) => e !== t).map((e) => ({ id: e.id, x: e.x, y: e.y, angle: e.angle }));
-      let nearest = null;
-      let best = Infinity;
-      for (const e of enemies) {
-        const d = Math.hypot(e.x - t.x, e.y - t.y);
-        if (d < best) {
-          best = d;
-          nearest = e;
+  // deaths collected during a tick, applied at the end so same-tick deaths share a place
+  let dead = [];
+  const kill = (victim, by, cause) => {
+    if (!tanks[victim].alive || dead.includes(victim)) return false;
+    dead.push(victim);
+    out[victim].killedBy = by;
+    out[victim].cause = cause;
+    if (by === victim) out[victim].selfKill = true;
+    else if (by !== null) out[by].kills++;
+    events.push({ tick, type: 'hit', tank: victim, by, cause });
+    return true;
+  };
+  const living = () => tanks.filter((t) => t.alive && !dead.includes(t.id));
+
+  function spawnPickup() {
+    if (pickups.length >= C.MAX_PICKUPS) return;
+    for (let tries = 0; tries < 50; tries++) {
+      const r = Math.floor(rand() * C.ROWS);
+      const c = Math.floor(rand() * C.COLS);
+      const x = (c + 0.5) * C.CELL;
+      const y = (r + 0.5) * C.CELL;
+      if (tanks.some((t) => t.alive && Math.hypot(t.x - x, t.y - y) < C.PICKUP_CLEARANCE)) continue;
+      if (pickups.some((p) => Math.hypot(p.x - x, p.y - y) < 1)) continue;
+      if (mines.some((m) => Math.hypot(m.x - x, m.y - y) < C.MINE_BLAST)) continue;
+      const type = WEAPONS[Math.floor(rand() * WEAPONS.length)];
+      const p = { id: nextId++, type, x, y, born: tick };
+      pickups.push(p);
+      events.push({ tick, type: 'spawn', id: p.id, weapon: type, x, y });
+      return;
+    }
+  }
+
+  // laser: march along the beam in 2 px steps, mirroring off walls like a shell
+  function fireLaser(t, i) {
+    let dx = Math.cos(t.angle);
+    let dy = Math.sin(t.angle);
+    let x = t.x + dx * (C.TANK_R + 2);
+    let y = t.y + dy * (C.TANK_R + 2);
+    if (hitsAnyWall(x, y, 0.5, walls)) {
+      x = t.x;
+      y = t.y;
+    }
+    const points = [[x, y]];
+    let bounces = 0;
+    const STEP = 2;
+    for (let travelled = 0; travelled < C.LASER_RANGE; travelled += STEP) {
+      x += dx * STEP;
+      if (hitsAnyWall(x, y, 0.5, walls)) {
+        x -= dx * STEP;
+        dx = -dx;
+        bounces++;
+        points.push([x, y]);
+      }
+      y += dy * STEP;
+      if (hitsAnyWall(x, y, 0.5, walls)) {
+        y -= dy * STEP;
+        dy = -dy;
+        bounces++;
+        points.push([x, y]);
+      }
+      if (bounces > C.LASER_BOUNCES) break;
+      for (const o of tanks) {
+        if (!o.alive || dead.includes(o.id)) continue;
+        if (o.id === i && bounces === 0) continue;
+        if (Math.hypot(o.x - x, o.y - y) < C.TANK_R) {
+          points.push([x, y]);
+          events.push({ tick, type: 'laser', owner: i, points: points.map(([a, b]) => [Math.round(a), Math.round(b)]) });
+          kill(o.id, i, 'laser');
+          return;
         }
       }
-      const obs = {
-        tick,
-        ticksLeft: C.MAX_TICKS - tick,
-        self: { id: i, x: t.x, y: t.y, angle: t.angle, cooldown: t.cooldown, shellsLive: shells.filter((s) => s.owner === i).length },
-        enemies,
-        enemy: nearest ? { ...nearest } : null,
-        shells: shells.map((s) => ({ x: s.x, y: s.y, vx: s.vx, vy: s.vy, owner: s.owner, mine: s.owner === i, age: s.age, ttl: C.SHELL_LIFE - s.age })),
-      };
+    }
+    points.push([x, y]);
+    events.push({ tick, type: 'laser', owner: i, points: points.map(([a, b]) => [Math.round(a), Math.round(b)]) });
+  }
+
+  // nearest living enemy of `owner` by maze steps from (x, y)
+  function nearestByMaze(owner, x, y) {
+    const [r, c] = cellOf(x, y);
+    const d = mazeDistances(cells, r, c);
+    let best = null;
+    let bd = Infinity;
+    for (const o of tanks) {
+      if (!o.alive || o.id === owner) continue;
+      const [or, oc] = cellOf(o.x, o.y);
+      const k = d[or][oc] + Math.hypot(o.x - x, o.y - y) / 1000;
+      if (k < bd) {
+        bd = k;
+        best = o.id;
+      }
+    }
+    return best;
+  }
+
+  function steerMissile(m) {
+    if (m.target === null || !tanks[m.target].alive) m.target = nearestByMaze(m.owner, m.x, m.y);
+    if (m.target === null) return;
+    const tg = tanks[m.target];
+    const [mr, mc] = cellOf(m.x, m.y);
+    const [tr, tc] = cellOf(tg.x, tg.y);
+    let ax = tg.x;
+    let ay = tg.y;
+    if (mr !== tr || mc !== tc) {
+      const d = mazeDistances(cells, tr, tc);
+      const cell = cells[mr][mc];
+      const options = [];
+      if (!cell.n) options.push([mr - 1, mc]);
+      if (!cell.s) options.push([mr + 1, mc]);
+      if (!cell.w) options.push([mr, mc - 1]);
+      if (!cell.e) options.push([mr, mc + 1]);
+      let best = null;
+      for (const [r, c] of options) if (!best || d[r][c] < d[best[0]][best[1]]) best = [r, c];
+      if (best && (best[0] !== tr || best[1] !== tc)) {
+        ax = (best[1] + 0.5) * C.CELL;
+        ay = (best[0] + 0.5) * C.CELL;
+      }
+    }
+    const want = Math.atan2(ay - m.y, ax - m.x);
+    const diff = wrapAngle(want - m.angle);
+    m.angle = wrapAngle(m.angle + Math.max(-C.MISSILE_TURN, Math.min(C.MISSILE_TURN, diff)));
+    m.vx = Math.cos(m.angle) * C.MISSILE_SPEED;
+    m.vy = Math.sin(m.angle) * C.MISSILE_SPEED;
+  }
+
+  function useSpecial(t, i) {
+    const w = t.weapon;
+    t.weapon = null;
+    out[i].specials++;
+    const dx = Math.cos(t.angle);
+    const dy = Math.sin(t.angle);
+    events.push({ tick, type: 'use', tank: i, weapon: w });
+    if (w === 'laser') fireLaser(t, i);
+    else if (w === 'missile') {
+      let x = t.x + dx * (C.TANK_R + C.MISSILE_R + 1);
+      let y = t.y + dy * (C.TANK_R + C.MISSILE_R + 1);
+      if (hitsAnyWall(x, y, C.MISSILE_R, walls)) {
+        x = t.x;
+        y = t.y;
+      }
+      const m = { id: nextId++, kind: 'missile', owner: i, x, y, angle: t.angle, vx: dx * C.MISSILE_SPEED, vy: dy * C.MISSILE_SPEED, age: 0, r: C.MISSILE_R, life: C.MISSILE_LIFE, grace: C.MISSILE_GRACE };
+      m.target = nearestByMaze(i, x, y);
+      projectiles.push(m);
+    } else if (w === 'shotgun') {
+      for (let k = 0; k < C.PELLETS; k++) {
+        const a = t.angle - C.PELLET_SPREAD / 2 + (C.PELLET_SPREAD * k) / (C.PELLETS - 1);
+        let x = t.x + Math.cos(a) * (C.TANK_R + C.PELLET_R + 1);
+        let y = t.y + Math.sin(a) * (C.TANK_R + C.PELLET_R + 1);
+        if (hitsAnyWall(x, y, C.PELLET_R, walls)) {
+          x = t.x;
+          y = t.y;
+        }
+        projectiles.push({ id: nextId++, kind: 'pellet', owner: i, x, y, vx: Math.cos(a) * C.PELLET_SPEED, vy: Math.sin(a) * C.PELLET_SPEED, age: 0, r: C.PELLET_R, life: C.PELLET_LIFE, grace: C.SELF_GRACE });
+      }
+    } else if (w === 'mine') {
+      const m = { id: nextId++, owner: i, x: t.x, y: t.y, armAt: tick + C.MINE_ARM };
+      mines.push(m);
+      events.push({ tick, type: 'mine', id: m.id, owner: i, x: Math.round(m.x), y: Math.round(m.y), armAt: m.armAt });
+    } else if (w === 'rocket') {
+      const x = t.x + dx * (C.TANK_R + C.ROCKET_R + 1);
+      const y = t.y + dy * (C.TANK_R + C.ROCKET_R + 1);
+      projectiles.push({ id: nextId++, kind: 'rocket', owner: i, x, y, vx: dx * C.ROCKET_SPEED, vy: dy * C.ROCKET_SPEED, age: 0, r: C.ROCKET_R, life: Infinity, grace: C.ROCKET_GRACE });
+    }
+  }
+
+  function observe(t, i) {
+    const board = tanks.map((o) => ({ id: o.id, x: o.x, y: o.y, angle: o.angle, alive: o.alive, weapon: o.weapon, frozen: frozen(o.id) }));
+    const enemies = board.filter((o) => o.alive && o.id !== i);
+    let nearest = null;
+    let best = Infinity;
+    for (const e of enemies) {
+      const d = Math.hypot(e.x - t.x, e.y - t.y);
+      if (d < best) {
+        best = d;
+        nearest = e;
+      }
+    }
+    const shellLike = projectiles.filter((p) => p.kind === 'shell' || p.kind === 'pellet');
+    return {
+      tick,
+      ticksLeft: C.MAX_TICKS - tick,
+      self: { id: i, x: t.x, y: t.y, angle: t.angle, cooldown: t.cooldown, shellsLive: projectiles.filter((p) => p.kind === 'shell' && p.owner === i).length, weapon: t.weapon, frozen: frozen(i) },
+      tanks: board,
+      enemies,
+      enemy: nearest ? { ...nearest } : null,
+      shells: shellLike.map((p) => ({ kind: p.kind, x: p.x, y: p.y, vx: p.vx, vy: p.vy, owner: p.owner, mine: p.owner === i, age: p.age, ttl: p.life - p.age })),
+      missiles: projectiles.filter((p) => p.kind === 'missile').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, angle: p.angle, owner: p.owner, target: p.target, age: p.age, ttl: p.life - p.age })),
+      rockets: projectiles.filter((p) => p.kind === 'rocket').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, owner: p.owner, age: p.age })),
+      mines: mines.map((m) => ({ id: m.id, x: m.x, y: m.y, owner: m.owner, armed: tick >= m.armAt, armsIn: Math.max(0, m.armAt - tick) })),
+      pickups: pickups.map((p) => ({ id: p.id, type: p.type, x: p.x, y: p.y, age: tick - p.born })),
+    };
+  }
+
+  record();
+  for (tick = 1; tick <= C.MAX_TICKS; tick++) {
+    dead = [];
+    // 0. weapon boxes
+    if (tick >= nextPickupAt) {
+      spawnPickup();
+      nextPickupAt = tick + C.PICKUP_GAP_MIN + Math.floor(rand() * (C.PICKUP_GAP_MAX - C.PICKUP_GAP_MIN + 1));
+    }
+
+    // 1. ask every living controller for an action (simultaneous moves).
+    // Frozen tanks are still asked, so bots can track state, but their action is ignored.
+    const actions = tanks.map((t, i) => {
+      if (!t.alive) return null;
       let a;
       try {
-        a = controllers[i].act(obs) || {};
+        a = controllers[i].act(observe(t, i)) || {};
       } catch (err) {
         out[i].errors++;
         if (out[i].errors <= 3) events.push({ tick, type: 'error', tank: i, message: String(err && err.message ? err.message : err).slice(0, 200) });
         a = {};
       }
-      return { move: num(a.move), turn: num(a.turn), fire: a.fire === true };
+      if (frozen(i)) return { move: 0, turn: 0, fire: false, special: false };
+      return { move: num(a.move), turn: num(a.turn), fire: a.fire === true, special: a.special === true };
     });
 
     // 2. move tanks
     tanks.forEach((t, i) => {
       if (!t.alive) return;
       const a = actions[i];
-      t.angle += a.turn * C.TURN_RATE;
-      if (t.angle > Math.PI) t.angle -= 2 * Math.PI;
-      if (t.angle < -Math.PI) t.angle += 2 * Math.PI;
+      t.angle = wrapAngle(t.angle + a.turn * C.TURN_RATE);
       const sp = a.move >= 0 ? a.move * C.TANK_SPEED : a.move * C.TANK_REVERSE;
       const p = { x: t.x + Math.cos(t.angle) * sp, y: t.y + Math.sin(t.angle) * sp };
       resolveCircle(p, C.TANK_R, walls);
@@ -317,7 +551,6 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
       t.y = p.y;
       if (t.cooldown > 0) t.cooldown--;
     });
-    // tanks push each other apart
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         const a = tanks[i];
@@ -341,71 +574,110 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
       }
     }
 
-    // 3. fire
-    tanks.forEach((t, i) => {
-      if (!t.alive || !actions[i].fire || t.cooldown > 0) return;
-      if (shells.filter((s) => s.owner === i).length >= C.MAX_SHELLS) return;
-      const dx = Math.cos(t.angle);
-      const dy = Math.sin(t.angle);
-      let x = t.x + dx * (C.TANK_R + C.SHELL_R + 1);
-      let y = t.y + dy * (C.TANK_R + C.SHELL_R + 1);
-      // muzzle pressed against a wall: the shell starts at the hull centre and ricochets
-      if (hitsAnyWall(x, y, C.SHELL_R, walls)) {
-        x = t.x;
-        y = t.y;
+    // 3. collect weapon boxes (only with empty hands; lowest tank id wins a tie)
+    for (const t of tanks) {
+      if (!t.alive || t.weapon) continue;
+      const k = pickups.findIndex((p) => Math.hypot(p.x - t.x, p.y - t.y) < C.TANK_R + C.PICKUP_R);
+      if (k >= 0) {
+        t.weapon = pickups[k].type;
+        out[t.id].pickups++;
+        events.push({ tick, type: 'pickup', id: pickups[k].id, tank: t.id, weapon: t.weapon });
+        pickups.splice(k, 1);
       }
-      shells.push({ id: nextShellId++, owner: i, x, y, vx: dx * C.SHELL_SPEED, vy: dy * C.SHELL_SPEED, age: 0 });
-      t.cooldown = C.FIRE_COOLDOWN;
-      out[i].shots++;
+    }
+
+    // 4. fire shells and weapons
+    tanks.forEach((t, i) => {
+      if (!t.alive) return;
+      const a = actions[i];
+      if (a.fire && t.cooldown === 0 && projectiles.filter((p) => p.kind === 'shell' && p.owner === i).length < C.MAX_SHELLS) {
+        const dx = Math.cos(t.angle);
+        const dy = Math.sin(t.angle);
+        let x = t.x + dx * (C.TANK_R + C.SHELL_R + 1);
+        let y = t.y + dy * (C.TANK_R + C.SHELL_R + 1);
+        // muzzle pressed against a wall: the shell starts at the hull centre and ricochets
+        if (hitsAnyWall(x, y, C.SHELL_R, walls)) {
+          x = t.x;
+          y = t.y;
+        }
+        projectiles.push({ id: nextId++, kind: 'shell', owner: i, x, y, vx: dx * C.SHELL_SPEED, vy: dy * C.SHELL_SPEED, age: 0, r: C.SHELL_R, life: C.SHELL_LIFE, grace: C.SELF_GRACE });
+        t.cooldown = C.FIRE_COOLDOWN;
+        out[i].shots++;
+      }
+      if (a.special && t.weapon) useSpecial(t, i);
     });
 
-    // 4. move shells in two half-steps, bouncing per axis, and check hits
-    const dead = [];
+    // 5. move projectiles in two half-steps and check hits
+    for (const m of projectiles) if (m.kind === 'missile') steerMissile(m);
     const SUB = 2;
     for (let step = 0; step < SUB; step++) {
-      for (const s of shells) {
-        if (s.gone) continue;
-        s.x += s.vx / SUB;
-        if (hitsAnyWall(s.x, s.y, C.SHELL_R, walls)) {
-          s.x -= s.vx / SUB;
-          s.vx = -s.vx;
+      for (const p of projectiles) {
+        if (p.gone) continue;
+        if (p.kind === 'rocket') {
+          p.x += p.vx / SUB;
+          p.y += p.vy / SUB;
+          if (p.x < -20 || p.y < -20 || p.x > WIDTH + 20 || p.y > HEIGHT + 20) p.gone = true;
+        } else if (p.kind === 'missile') {
+          p.x += p.vx / SUB;
+          p.y += p.vy / SUB;
+          if (hitsAnyWall(p.x, p.y, p.r, walls)) {
+            p.gone = true;
+            events.push({ tick, type: 'crash', owner: p.owner, x: Math.round(p.x), y: Math.round(p.y) });
+            continue;
+          }
+        } else {
+          p.x += p.vx / SUB;
+          if (hitsAnyWall(p.x, p.y, p.r, walls)) {
+            p.x -= p.vx / SUB;
+            p.vx = -p.vx;
+          }
+          p.y += p.vy / SUB;
+          if (hitsAnyWall(p.x, p.y, p.r, walls)) {
+            p.y -= p.vy / SUB;
+            p.vy = -p.vy;
+          }
         }
-        s.y += s.vy / SUB;
-        if (hitsAnyWall(s.x, s.y, C.SHELL_R, walls)) {
-          s.y -= s.vy / SUB;
-          s.vy = -s.vy;
-        }
+        if (p.gone) continue;
         for (const t of tanks) {
           if (!t.alive || dead.includes(t.id)) continue;
-          if (t.id === s.owner && s.age < C.SELF_GRACE) continue;
-          const dx = s.x - t.x;
-          const dy = s.y - t.y;
-          const r = C.TANK_R + C.SHELL_R;
+          if (t.id === p.owner && p.age < p.grace) continue;
+          const r = C.TANK_R + p.r;
+          const dx = p.x - t.x;
+          const dy = p.y - t.y;
           if (dx * dx + dy * dy < r * r) {
-            dead.push(t.id);
-            s.gone = true;
-            out[t.id].killedBy = s.owner;
-            if (s.owner === t.id) out[t.id].selfKill = true;
-            else out[s.owner].kills++;
-            events.push({ tick, type: 'hit', tank: t.id, by: s.owner, shell: s.id });
+            p.gone = true;
+            kill(t.id, p.owner, p.kind);
             break;
           }
         }
       }
     }
-    for (const s of shells) s.age++;
-    shells = shells.filter((s) => !s.gone && s.age < C.SHELL_LIFE);
+    for (const p of projectiles) p.age++;
+    projectiles = projectiles.filter((p) => !p.gone && p.age < p.life);
+
+    // 6. mines
+    for (const m of mines) {
+      if (tick < m.armAt) continue;
+      if (!tanks.some((t) => t.alive && !dead.includes(t.id) && Math.hypot(t.x - m.x, t.y - m.y) < C.MINE_TRIGGER)) continue;
+      m.gone = true;
+      events.push({ tick, type: 'boom', id: m.id, x: Math.round(m.x), y: Math.round(m.y) });
+      for (const t of tanks) if (t.alive && Math.hypot(t.x - m.x, t.y - m.y) < C.MINE_BLAST) kill(t.id, m.owner, 'mine');
+    }
+    mines = mines.filter((m) => !m.gone);
+
+    // 7. apply deaths
     if (dead.length) {
       const remaining = tanks.filter((t) => t.alive && !dead.includes(t.id)).length;
       for (const id of dead) {
         tanks[id].alive = false;
+        tanks[id].weapon = null;
         out[id].diedAt = tick;
         out[id].place = remaining + 1; // everyone dying this tick shares this place
       }
     }
 
     if (tick % recordEvery === 0 || dead.length) record();
-    const left = tanks.filter((t) => t.alive);
+    const left = living();
     if (left.length <= 1) {
       reason = left.length === 1 ? 'last tank standing' : 'no survivors';
       break;

@@ -24,25 +24,25 @@
         <canvas id="cv" width="960" height="640" aria-label="Replay of the selected round"></canvas>
         <div class="banner" id="banner" hidden></div>
       </div>
-      <ol class="roster" id="roster" aria-label="Tanks in this round"></ol>
-    </div>
-    <div class="controls">
-      <button class="btn icon" id="prev" title="Previous round" aria-label="Previous round"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
-      <button class="btn icon primary" id="play" title="Play / pause (space)" aria-label="Play or pause"><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
-      <button class="btn icon" id="next" title="Next round" aria-label="Next round"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
-      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Seek">
-      <span class="clock" id="clock">0.0 s</span>
-      <div class="seg" id="speed" role="group" aria-label="Playback speed">
-        <button data-s="1">1×</button><button data-s="2" class="on">2×</button><button data-s="4">4×</button><button data-s="8">8×</button>
+      <div class="controls">
+        <button class="btn icon" id="prev" title="Previous round" aria-label="Previous round"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+        <button class="btn icon primary" id="play" title="Play / pause (space)" aria-label="Play or pause"><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
+        <button class="btn icon" id="next" title="Next round" aria-label="Next round"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+        <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Seek">
+        <span class="clock" id="clock">0.0 s</span>
+        <div class="seg" id="speed" role="group" aria-label="Playback speed">
+          <button data-s="1">1×</button><button data-s="2" class="on">2×</button><button data-s="4">4×</button><button data-s="8">8×</button>
+        </div>
+        <label class="auto"><input type="checkbox" id="autoplay" checked> Autoplay next</label>
       </div>
-      <label class="auto"><input type="checkbox" id="autoplay" checked> Autoplay next</label>
+      <ol class="roster" id="roster" aria-label="Tanks in this round"></ol>
     </div>
   </section>
 
-  <div class="grid2">
+  <div class="grid2 stacked">
     <section class="card">
       <h2>Bot standings</h2>
-      <p class="note">Each round, placement earns points: last standing gets 8, first out gets 0. Tanks alive at the 90 s limit all count as first.</p>
+      <p class="note">Each round, placement earns points: last standing gets 8, first out gets 0. Tanks alive at the time limit all count as first.</p>
       <div class="tablewrap"><table class="standings" id="standings"></table></div>
     </section>
     <section class="card">
@@ -54,6 +54,21 @@
       <div class="tablewrap"><table class="h2h" id="kills"></table></div>
     </section>
   </div>
+
+  <section class="card">
+    <h2>Weapons</h2>
+    <p class="note">Boxes drop at random cell centres every 4–8 s (at most 4 at once), away from every tank, and every tank sees what and where they are. Drive over one with empty hands to take it; each is single use.</p>
+    <div class="grid2 inner">
+      <ul class="legend">
+        <li><b>⚡ Laser</b> Instant beam that mirrors off walls up to 4 times. Can hit its owner after a bounce.</li>
+        <li><b>🎯 GPS missile</b> Follows the maze to the nearest enemy. The shooter is frozen until it hits, crashes into a wall, or fizzles after 12 s.</li>
+        <li><b>💥 Shotgun</b> Seven bouncing pellets in a fan, gone after about a second.</li>
+        <li><b>💣 Mine</b> Dropped in place, armed after 1.5 s, blows up any tank that drives onto it, owner included.</li>
+        <li><b>🚀 Rocket</b> Fast and straight, flies through walls until it leaves the map.</li>
+      </ul>
+      <div><h3 style="margin-top:0">How tanks died</h3><div id="weapons"></div></div>
+    </div>
+  </section>
 
   <section class="card">
     <div class="rowhead">

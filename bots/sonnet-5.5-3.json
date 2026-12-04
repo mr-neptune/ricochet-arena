@@ -1,9 +1,9 @@
 {
   "id": "sonnet-5.5-3",
   "model": "claude-sonnet-5-5",
-  "name": "Pocket Sniper",
-  "strategy": "Samples many ricochet angles to find shots likely to catch a moving or stationary enemy, and stalks through the maze only when no shot is available. A time-budgeted beam search over about one second dodges real shells, avoids likely barrel lines and rejects shots that would trap the bot.",
+  "name": "Haven Sentry",
+  "strategy": "A territorial survivor that holds well-connected cells far from the crowd and shoots opponents who come into its firing lines, collecting only the boxes it can win. It dodges by simulating two-step manoeuvres, now using constant-time wall lookups, cached maths and a per-tick time budget to avoid timeouts.",
   "repaired": true,
   "problems": [],
-  "seconds": 195
+  "seconds": 325
 }

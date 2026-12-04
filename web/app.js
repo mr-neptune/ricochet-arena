@@ -11,6 +11,14 @@ const prettyModel = (model) =>
     .replace(/-(\d+)-(\d+)$/, ' $1.$2')
     .replace(/^./, (c) => c.toUpperCase());
 const shortModel = (model) => prettyModel(model).replace(/ .*/, '');
+const WEAPON_INFO = {
+  laser: { icon: '⚡', label: 'Laser', color: '#ff5d73' },
+  missile: { icon: '🎯', label: 'GPS missile', color: '#ffd166' },
+  shotgun: { icon: '💥', label: 'Shotgun', color: '#f78c6b' },
+  mine: { icon: '💣', label: 'Mine', color: '#c792ea' },
+  rocket: { icon: '🚀', label: 'Rocket', color: '#7fdbca' },
+};
+const CAUSE_LABEL = { shell: 'Shell', pellet: 'Shotgun', laser: 'Laser', missile: 'GPS missile', mine: 'Mine', rocket: 'Rocket' };
 
 let data;
 let botById = {};
@@ -55,11 +63,13 @@ async function loadIndex() {
   $('sub').textContent =
     `${models.map(prettyModel).join(', ')} each wrote ${per} tank AIs from the same rulebook. ` +
     `All ${data.games[0]?.bots.length ?? ''} tanks fight in every round, in a random maze where every shell ricochets and a tank can be killed by its own shot. ` +
-    `The last tank standing wins; tanks still alive after 90 seconds share first place. These are replays of all ${data.games.length} rounds.`;
+    'Weapon boxes (laser, GPS missile, shotgun, mine, rocket) drop at random spots and are announced to every tank. ' +
+    `The last tank standing wins; tanks still alive after ${data.constants.MAX_TICKS / data.constants.TICKS_PER_SECOND / 60} minutes share first place. These are replays of all ${data.games.length} rounds.`;
   $('gen').textContent = `tournament run ${new Date(data.generatedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
   renderStandings();
   renderModels();
   renderKills();
+  renderWeapons();
   renderFilter();
   renderGames();
   renderBots();
@@ -68,7 +78,19 @@ async function loadIndex() {
 async function loadGame(i) {
   const g = data.games[i];
   const key = String(g.id).padStart(3, '0');
-  if (!cache.has(key)) cache.set(key, fetch(`data/games/${key}.json`).then((r) => r.json()));
+  if (!cache.has(key)) {
+    cache.set(
+      key,
+      fetch(`data/games/${key}.json.gz`).then(async (r) => {
+        if (!r.ok) throw new Error(`replay ${key}: HTTP ${r.status}`);
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        // some servers add Content-Encoding: gzip and the browser has already inflated it
+        if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return JSON.parse(new TextDecoder().decode(bytes));
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return JSON.parse(await new Response(stream).text());
+      }),
+    );
+  }
   return cache.get(key);
 }
 
@@ -77,12 +99,12 @@ async function loadGame(i) {
 function renderStandings() {
   const max = Math.max(...data.standings.map((r) => r.avgPoints), 1);
   const rows = data.standings
-    .map(
-      (r, i) =>
-        `<tr><td><span class="rank">${i + 1}</span>${botCell(r.id)}</td><td>${r.avgPoints.toFixed(2)}<span class="bar"><i style="width:${(r.avgPoints / max) * 100}%;background:${botColor(r.id)}"></i></span></td><td title="${r.soleWins} as the last tank standing">${r.wins}</td><td>${r.kills}</td><td>${r.selfKills}</td><td>${r.avgSurvival.toFixed(0)} s</td></tr>`,
-    )
+    .map((r, i) => {
+      const fav = Object.entries(r.killsBy || {}).sort((a, b) => b[1] - a[1])[0];
+      return `<tr><td><span class="rank">${i + 1}</span>${botCell(r.id)}</td><td>${r.avgPoints.toFixed(2)}<span class="bar"><i style="width:${(r.avgPoints / max) * 100}%;background:${botColor(r.id)}"></i></span></td><td title="${r.soleWins} as the last tank standing">${r.wins}</td><td title="${esc(Object.entries(r.killsBy || {}).map(([k, v]) => `${CAUSE_LABEL[k] || k}: ${v}`).join(', '))}">${r.kills}${fav ? ` <span class="faint">${CAUSE_LABEL[fav[0]] === 'Shell' ? '' : WEAPON_INFO[fav[0] === 'pellet' ? 'shotgun' : fav[0]]?.icon ?? ''}</span>` : ''}</td><td>${r.selfKills}</td><td title="Weapon boxes picked up / used">${r.pickups ?? 0}/${r.specials ?? 0}</td><td>${r.avgSurvival.toFixed(0)} s</td></tr>`;
+    })
     .join('');
-  $('standings').innerHTML = `<thead><tr><th>Bot</th><th title="Average placement points per round">Avg pts</th><th title="Rounds finished in first place (sole survivor or surviving to the time limit)">Wins</th><th>Kills</th><th title="Killed by its own shell">Self</th><th title="Average time alive">Alive</th></tr></thead><tbody>${rows}</tbody>`;
+  $('standings').innerHTML = `<thead><tr><th>Bot</th><th title="Average placement points per round">Avg pts</th><th title="Rounds finished in first place (sole survivor or surviving to the time limit)">Wins</th><th>Kills</th><th title="Killed by its own weapon">Self</th><th title="Weapon boxes picked up / used">Boxes</th><th title="Average time alive">Alive</th></tr></thead><tbody>${rows}</tbody>`;
 }
 
 function renderModels() {
@@ -90,10 +112,32 @@ function renderModels() {
   $('models').innerHTML = data.models
     .map((m) => {
       const c = MODEL_COLORS[family(m.model)];
+      const weaponKills = Object.entries(m.killsBy || {}).filter(([k]) => k !== 'shell').reduce((s, [, v]) => s + v, 0);
       return `<div class="modelrow"><span class="mn"><i style="background:${c}"></i>${esc(prettyModel(m.model))}</span>
         <span class="stack"><b style="width:${(m.avgPoints / max) * 100}%;background:${c}"></b></span>
-        <span class="ms">${m.avgPoints.toFixed(2)} pts · ${m.wins} wins · ${m.kills} kills</span></div>`;
+        <span class="ms">${m.avgPoints.toFixed(2)} pts · ${m.kills} kills (${weaponKills} by weapons)</span></div>`;
     })
+    .join('');
+}
+
+function renderWeapons() {
+  const el = $('weapons');
+  if (!el) return;
+  const entries = Object.entries(data.causes || {}).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...entries.map((e) => e[1]));
+  const nameOf = (k) => {
+    const own = k.endsWith(' (own)');
+    const base = k.replace(' (own)', '');
+    const w = WEAPON_INFO[base === 'pellet' ? 'shotgun' : base];
+    return `${w ? w.icon + ' ' : '• '}${CAUSE_LABEL[base] || base}${own ? ' <span class="faint">(own)</span>' : ''}`;
+  };
+  const colorOf = (k) => {
+    const base = k.replace(' (own)', '');
+    const w = WEAPON_INFO[base === 'pellet' ? 'shotgun' : base];
+    return w ? w.color : '#c9d0f5';
+  };
+  el.innerHTML = entries
+    .map(([k, v]) => `<div class="modelrow"><span class="mn">${nameOf(k)}</span><span class="stack"><b style="width:${(v / max) * 100}%;background:${colorOf(k)};opacity:${k.endsWith('(own)') ? 0.5 : 1}"></b></span><span class="ms">${v}</span></div>`)
     .join('');
 }
 
@@ -191,6 +235,7 @@ async function select(i, autoplay) {
   const replay = await loadGame(gameIndex);
   if (data.games[gameIndex] !== g) return; // another selection won the race
   current = { ...replay, colors: replay.bots.map(botColor) };
+  current.extra = prepareReplay(replay);
   t = 0;
   $('scrub').max = replay.ticks;
   renderRoster();
@@ -210,20 +255,25 @@ function renderRoster() {
 
 function updateRoster() {
   const items = $('roster').children;
+  const f = frameAt(t);
   current.bots.forEach((_, i) => {
     const tk = current.tanks[i];
     const li = items[i];
-    const kills = current.events.filter((e) => e.by === i && e.tank !== i && e.tick <= t).length;
+    const kills = current.events.filter((e) => e.type === 'hit' && e.by === i && e.tank !== i && e.tick <= t).length;
     const dead = tk.diedAt !== null && tk.diedAt <= t;
     const finished = t >= current.ticks;
-    let status = kills ? `${kills} ☠` : '';
+    const ft = f.tanks[i];
+    let status = '';
+    if (!dead && ft.weapon) status += WEAPON_INFO[ft.weapon].icon + ' ';
+    if (!dead && ft.frozen) status += '🧊 ';
+    if (kills) status += `${kills}☠`;
     if (dead) {
-      const ev = current.events.find((e) => e.tank === i);
-      status = (ev && ev.by === i ? 'self-kill' : 'out') + (kills ? ` · ${kills} ☠` : '');
+      const ev = current.events.find((e) => e.type === 'hit' && e.tank === i);
+      status = (ev && ev.by === i ? 'own ' + (CAUSE_LABEL[ev.cause] || '').toLowerCase() : 'out') + (kills ? ` · ${kills}☠` : '');
     }
-    if (finished && tk.place === 1) status = `🏆${kills ? ` · ${kills} ☠` : ''}`;
+    if (finished && tk.place === 1) status = `🏆${kills ? ` ${kills}☠` : ''}`;
     li.classList.toggle('dead', dead);
-    li.querySelector('.rs').textContent = status;
+    li.querySelector('.rs').textContent = status.trim();
   });
 }
 
@@ -233,7 +283,10 @@ function setPlaying(p) {
   lastNow = performance.now();
 }
 
-// frame layout: [tick, (x*2, y*2, angle*100, alive) per tank, nShells, (id, owner, x*2, y*2) per shell]
+// frame layout: [tick, (x*2, y*2, angle*100, alive, weapon, frozen) per tank,
+//                nProjectiles, (id, owner, kind, x*2, y*2) per projectile]
+// kind: 0 shell, 1 pellet, 2 missile, 3 rocket
+const WEAPON_BY_CODE = [null, 'laser', 'missile', 'shotgun', 'mine', 'rocket'];
 function frameAt(tick) {
   const fr = current.frames;
   const n = current.bots.length;
@@ -256,26 +309,37 @@ function frameAt(tick) {
   };
   const tanks = [];
   for (let i = 0; i < n; i++) {
-    const o = 1 + i * 4;
+    const o = 1 + i * 6;
+    const src = k < 1 ? a : b;
     tanks.push({
       x: lerp(a[o], b[o]) / 2,
       y: lerp(a[o + 1], b[o + 1]) / 2,
       angle: angLerp(a[o + 2] / 100, b[o + 2] / 100),
-      alive: (k < 1 ? a[o + 3] : b[o + 3]) === 1,
+      alive: src[o + 3] === 1,
+      weapon: WEAPON_BY_CODE[a[o + 4]],
+      frozen: a[o + 5] === 1,
     });
   }
-  const s0a = 1 + n * 4;
-  const shellsB = new Map();
-  for (let j = 0; j < b[s0a]; j++) shellsB.set(b[s0a + 1 + j * 4], [b[s0a + 3 + j * 4], b[s0a + 4 + j * 4]]);
-  const shells = [];
-  for (let j = 0; j < a[s0a]; j++) {
-    const o = s0a + 1 + j * 4;
-    const nb = shellsB.get(a[o]);
-    // interpolate only if the shell did not jump (bounce) between samples
-    const ok = nb && Math.abs(nb[0] - a[o + 2]) < 40 && Math.abs(nb[1] - a[o + 3]) < 40;
-    shells.push({ owner: a[o + 1], x: (ok ? lerp(a[o + 2], nb[0]) : a[o + 2]) / 2, y: (ok ? lerp(a[o + 3], nb[1]) : a[o + 3]) / 2 });
+  const s0 = 1 + n * 6;
+  const nextPos = new Map();
+  for (let j = 0; j < b[s0]; j++) nextPos.set(b[s0 + 1 + j * 5], [b[s0 + 4 + j * 5], b[s0 + 5 + j * 5]]);
+  const shots = [];
+  for (let j = 0; j < a[s0]; j++) {
+    const o = s0 + 1 + j * 5;
+    const x0 = a[o + 3];
+    const y0 = a[o + 4];
+    const nb = nextPos.get(a[o]);
+    // interpolate only if the projectile did not jump (bounce) between samples
+    const ok = nb && Math.abs(nb[0] - x0) < 40 && Math.abs(nb[1] - y0) < 40;
+    shots.push({
+      owner: a[o + 1],
+      kind: a[o + 2],
+      x: (ok ? lerp(x0, nb[0]) : x0) / 2,
+      y: (ok ? lerp(y0, nb[1]) : y0) / 2,
+      dir: nb ? Math.atan2(nb[1] - y0, nb[0] - x0) : 0,
+    });
   }
-  return { tanks, shells };
+  return { tanks, shots };
 }
 
 function drawTank(tk, color) {
@@ -306,7 +370,7 @@ function drawTank(tk, color) {
 
 function drawLabel(tk, i) {
   const b = botById[current.bots[i]];
-  const text = `${shortModel(b.model)} · ${b.name}`;
+  const text = `${shortModel(b.model)} · ${b.name}${tk.weapon ? ' ' + WEAPON_INFO[tk.weapon].icon : ''}`;
   ctx.font = '600 13px ui-sans-serif, system-ui, sans-serif';
   const w = ctx.measureText(text).width + 10;
   let x = tk.x - w / 2;
@@ -319,6 +383,155 @@ function drawLabel(tk, i) {
   ctx.fill();
   ctx.fillStyle = current.colors[i];
   ctx.fillText(text, x + 5, y + 13.5);
+}
+
+// boxes, mines and lasers are rebuilt from events
+function prepareReplay(replay) {
+  const boxes = new Map();
+  const mines = new Map();
+  const lasers = [];
+  const blasts = [];
+  for (const e of replay.events) {
+    if (e.type === 'spawn') boxes.set(e.id, { ...e, until: Infinity });
+    else if (e.type === 'pickup' && boxes.has(e.id)) boxes.get(e.id).until = e.tick;
+    else if (e.type === 'mine') mines.set(e.id, { ...e, until: Infinity });
+    else if (e.type === 'boom') {
+      if (mines.has(e.id)) mines.get(e.id).until = e.tick;
+      blasts.push({ tick: e.tick, x: e.x, y: e.y, r: 34, color: '#c792ea' });
+    } else if (e.type === 'crash') blasts.push({ tick: e.tick, x: e.x, y: e.y, r: 16, color: '#ffd166' });
+    else if (e.type === 'laser') lasers.push(e);
+  }
+  return { boxes: [...boxes.values()], mines: [...mines.values()], lasers, blasts };
+}
+
+function drawWorld() {
+  const W = current.extra;
+  // weapon boxes
+  ctx.font = '15px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const bx of W.boxes) {
+    if (t < bx.tick || t >= bx.until) continue;
+    const info = WEAPON_INFO[bx.weapon];
+    const pulse = 1 + 0.08 * Math.sin((t - bx.tick) / 8);
+    ctx.save();
+    ctx.translate(bx.x, bx.y);
+    ctx.scale(pulse, pulse);
+    ctx.shadowColor = info.color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = 'rgba(10,15,40,.9)';
+    ctx.strokeStyle = info.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-11, -11, 22, 22, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillText(info.icon, 0, 1);
+    ctx.restore();
+  }
+  // mines
+  for (const m of W.mines) {
+    if (t < m.tick || t >= m.until) continue;
+    const armed = t >= m.armAt;
+    ctx.fillStyle = armed ? (Math.floor(t / 15) % 2 ? '#ff4d6d' : '#7a2236') : '#5d5a7a';
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = current.colors[m.owner];
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (armed) {
+      ctx.strokeStyle = 'rgba(255,77,109,.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, 30, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.textAlign = 'start';
+  ctx.textBaseline = 'alphabetic';
+}
+
+function drawEffects() {
+  const W = current.extra;
+  for (const l of W.lasers) {
+    const age = t - l.tick;
+    if (age < 0 || age > 24) continue;
+    ctx.save();
+    ctx.globalAlpha = 1 - age / 24;
+    ctx.strokeStyle = '#ff5d73';
+    ctx.shadowColor = '#ff5d73';
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    l.points.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.shadowBlur = 0;
+    ctx.stroke();
+    ctx.restore();
+  }
+  for (const b of W.blasts) {
+    const age = t - b.tick;
+    if (age < 0 || age > 30) continue;
+    const r = b.r * (0.4 + age / 30);
+    const g = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, r);
+    g.addColorStop(0, `rgba(255,240,200,${0.9 * (1 - age / 30)})`);
+    g.addColorStop(0.5, b.color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 1 - age / 30;
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawShot(s) {
+  const c = current.colors[s.owner];
+  if (s.kind === 2) {
+    // GPS missile
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.dir);
+    ctx.shadowColor = '#ffd166';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(7, 0);
+    ctx.lineTo(-5, -4);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(-5, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = c;
+    ctx.fillRect(-9, -1.5, 4, 3);
+    ctx.restore();
+  } else if (s.kind === 3) {
+    // rocket: bright streak
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.dir);
+    ctx.shadowColor = '#7fdbca';
+    ctx.shadowBlur = 14;
+    const g = ctx.createLinearGradient(-22, 0, 4, 0);
+    g.addColorStop(0, 'rgba(127,219,202,0)');
+    g.addColorStop(1, '#ffffff');
+    ctx.fillStyle = g;
+    ctx.fillRect(-22, -2, 26, 4);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = s.kind === 1 ? '#ffd2b8' : '#fff';
+    ctx.shadowColor = c;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.kind === 1 ? 2 : 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+  }
 }
 
 function draw() {
@@ -345,6 +558,7 @@ function draw() {
   for (const w of current.walls) ctx.fillRect(w.x, w.y, w.w, w.h);
   ctx.shadowBlur = 0;
 
+  drawWorld();
   const f = frameAt(t);
   // wrecks and fresh explosions
   f.tanks.forEach((tk, i) => {
@@ -373,16 +587,21 @@ function draw() {
     ctx.lineTo(tk.x - 6, tk.y + 6);
     ctx.stroke();
   });
-  f.tanks.forEach((tk, i) => tk.alive && drawTank(tk, current.colors[i]));
-  for (const s of f.shells) {
-    ctx.fillStyle = '#fff';
-    ctx.shadowColor = current.colors[s.owner];
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, 2.6, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.shadowBlur = 0;
+  f.tanks.forEach((tk, i) => {
+    if (!tk.alive) return;
+    drawTank(tk, current.colors[i]);
+    if (tk.frozen) {
+      ctx.strokeStyle = 'rgba(160,220,255,.85)';
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(tk.x, tk.y, 16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  });
+  for (const s of f.shots) drawShot(s);
+  drawEffects();
   if ($('labels').checked) f.tanks.forEach((tk, i) => tk.alive && drawLabel(tk, i));
   $('scrub').value = t;
   $('clock').textContent = `${(t / 60).toFixed(1)} s`;

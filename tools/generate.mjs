@@ -56,7 +56,7 @@ function parse(reply) {
   return { name: name || 'Unnamed', strategy: strategy || '', code };
 }
 
-// a few free-for-all rounds against sparring turrets to catch crashes and
+// a few free-for-all rounds against sparring bots (turrets and weapon grabbers) to catch crashes and
 // slow code, not to score
 function smokeTest(code, label) {
   const problems = [];
@@ -66,7 +66,8 @@ function smokeTest(code, label) {
   } catch (e) {
     return [`code does not compile: ${e.message}`];
   }
-  const sparring = loadBot(fs.readFileSync(path.join(root, 'sparring/turret.js'), 'utf8'), 'turret');
+  const turret = loadBot(fs.readFileSync(path.join(root, 'sparring/turret.js'), 'utf8'), 'turret');
+  const grabber = loadBot(fs.readFileSync(path.join(root, 'sparring/grabber.js'), 'utf8'), 'grabber');
   let ms = 0;
   let calls = 0;
   for (let i = 0; i < 3; i++) {
@@ -74,7 +75,7 @@ function smokeTest(code, label) {
     const info = mazeInfo(arena);
     let ctrls;
     try {
-      ctrls = [bot.newRound(info, i), ...Array.from({ length: 8 }, (_, k) => sparring.newRound(info, 100 + k))];
+      ctrls = [bot.newRound(info, i), ...Array.from({ length: 8 }, (_, k) => (k % 2 ? turret : grabber).newRound(info, 100 + k))];
     } catch (e) {
       problems.push(`top-level code threw: ${e.message}`);
       break;
@@ -107,7 +108,9 @@ async function runModel(model) {
   const made = [];
   for (let k = 1; k <= COUNT; k++) {
     const id = `${short(model)}-${k}`;
-    let prompt = `${API}\n\n---\n\nWrite bot ${k} of ${COUNT} that you will enter.`;
+    let prompt =
+      `${API}\n\n---\n\nWrite bot ${k} of ${COUNT} that you will enter. ` +
+      'Give it a clear play style, anywhere from cautious survivor to aggressive hunter, and decide how it uses the weapon boxes.';
     if (made.length) {
       prompt +=
         ' Your earlier entries were:\n' +
