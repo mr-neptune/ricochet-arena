@@ -1,9 +1,9 @@
 {
   "id": "sonnet-5.5-3",
   "model": "claude-sonnet-5-5",
-  "name": "Siege Engine",
-  "strategy": "A mid-range area-denial bot that holds roomy positions and lays long-lived ricochet crossfire into the enemy's neighbourhood, taking direct bank shots when they appear. Every move and shot is vetted by a depth-first survival search that must find an escape route through all predicted shell paths.",
-  "repaired": false,
+  "name": "Pocket Sniper",
+  "strategy": "Samples many ricochet angles to find shots likely to catch a moving or stationary enemy, and stalks through the maze only when no shot is available. A time-budgeted beam search over about one second dodges real shells, avoids likely barrel lines and rejects shots that would trap the bot.",
+  "repaired": true,
   "problems": [],
-  "seconds": 75
+  "seconds": 195
 }

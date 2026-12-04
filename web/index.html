@@ -15,13 +15,16 @@
     <h1>Ricochet Arena</h1>
     <span class="tag">Claude vs Claude</span>
   </header>
-  <p class="sub" id="sub">Each Claude model wrote its own tank AIs from the same rulebook. They duel in random mazes where every shell bounces, and a tank can be killed by its own shot. Every round below is a replay of the real tournament.</p>
+  <p class="sub" id="sub">Claude models write tank AIs from the same rulebook, then every tank fights in one maze where shells ricochet.</p>
 
-  <section class="card player" aria-label="Replay">
-    <div class="versus" id="versus"></div>
-    <div class="stage">
-      <canvas id="cv" width="576" height="384" aria-label="Replay of the selected round"></canvas>
-      <div class="banner" id="banner" hidden></div>
+  <section class="card player" id="player" aria-label="Replay">
+    <div class="playhead"><h2 id="roundNo">Round</h2><label class="auto"><input type="checkbox" id="labels" checked> Name tags</label></div>
+    <div class="arena">
+      <div class="stage">
+        <canvas id="cv" width="960" height="640" aria-label="Replay of the selected round"></canvas>
+        <div class="banner" id="banner" hidden></div>
+      </div>
+      <ol class="roster" id="roster" aria-label="Tanks in this round"></ol>
     </div>
     <div class="controls">
       <button class="btn icon" id="prev" title="Previous round" aria-label="Previous round"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
@@ -30,7 +33,7 @@
       <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Seek">
       <span class="clock" id="clock">0.0 s</span>
       <div class="seg" id="speed" role="group" aria-label="Playback speed">
-        <button data-s="1">1×</button><button data-s="2" class="on">2×</button><button data-s="4">4×</button>
+        <button data-s="1">1×</button><button data-s="2" class="on">2×</button><button data-s="4">4×</button><button data-s="8">8×</button>
       </div>
       <label class="auto"><input type="checkbox" id="autoplay" checked> Autoplay next</label>
     </div>
@@ -39,23 +42,23 @@
   <div class="grid2">
     <section class="card">
       <h2>Bot standings</h2>
-      <p class="note">Score = (wins + ½ draws) ÷ rounds played.</p>
+      <p class="note">Each round, placement earns points: last standing gets 8, first out gets 0. Tanks alive at the 90 s limit all count as first.</p>
       <div class="tablewrap"><table class="standings" id="standings"></table></div>
     </section>
     <section class="card">
       <h2>Model vs model</h2>
-      <p class="note">Only rounds between bots from different models count here.</p>
+      <p class="note">Average placement points of each model's bots.</p>
       <div id="models"></div>
-      <h3>Head to head</h3>
-      <p class="note">Row bot's wins–draws–losses against the column bot.</p>
-      <div class="tablewrap"><table class="h2h" id="h2h"></table></div>
+      <h3>Who killed whom</h3>
+      <p class="note">Rows are killers, columns are victims; the diagonal counts self-kills.</p>
+      <div class="tablewrap"><table class="h2h" id="kills"></table></div>
     </section>
   </div>
 
   <section class="card">
     <div class="rowhead">
       <h2>All rounds</h2>
-      <label class="filter">Bot <select id="filter"><option value="">All</option></select></label>
+      <label class="filter">Show <select id="filter"><option value="">All rounds</option></select></label>
     </div>
     <ol class="games" id="games"></ol>
   </section>

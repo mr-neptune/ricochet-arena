@@ -16,7 +16,7 @@ const opt = (name, dflt) => {
   const i = args.indexOf(`--${name}`);
   return i >= 0 ? args[i + 1] : dflt;
 };
-const MODELS = opt('models', 'claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5').split(',');
+const MODELS = opt('models', 'claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5,claude-fable-5-2').split(',');
 const COUNT = Number(opt('count', '3'));
 const API = fs.readFileSync(path.join(root, 'BOT_API.md'), 'utf8');
 
@@ -56,7 +56,8 @@ function parse(reply) {
   return { name: name || 'Unnamed', strategy: strategy || '', code };
 }
 
-// a few rounds against the sparring turret to catch crashes, not to score
+// a few free-for-all rounds against sparring turrets to catch crashes and
+// slow code, not to score
 function smokeTest(code, label) {
   const problems = [];
   let bot;
@@ -66,21 +67,37 @@ function smokeTest(code, label) {
     return [`code does not compile: ${e.message}`];
   }
   const sparring = loadBot(fs.readFileSync(path.join(root, 'sparring/turret.js'), 'utf8'), 'turret');
-  for (let i = 0; i < 4; i++) {
-    const arena = setupArena(9000 + i, i % 2 === 1);
+  let ms = 0;
+  let calls = 0;
+  for (let i = 0; i < 3; i++) {
+    const arena = setupArena(9000 + i, 9);
     const info = mazeInfo(arena);
     let ctrls;
     try {
-      ctrls = [bot.newRound(info, i), sparring.newRound(info, 100 + i)];
+      ctrls = [bot.newRound(info, i), ...Array.from({ length: 8 }, (_, k) => sparring.newRound(info, 100 + k))];
     } catch (e) {
       problems.push(`top-level code threw: ${e.message}`);
       break;
     }
     if (ctrls[0].setupError) problems.push(`makeBot(info) threw: ${ctrls[0].setupError.message}`);
+    const inner = ctrls[0];
+    ctrls[0] = {
+      act(obs) {
+        const t0 = performance.now();
+        try {
+          return inner.act(obs);
+        } finally {
+          ms += performance.now() - t0;
+          calls++;
+        }
+      },
+    };
     const r = playRound(arena, ctrls, { recordEvery: 100000 });
     for (const e of r.events) if (e.type === 'error' && e.tank === 0) problems.push(`tick ${e.tick}: ${e.message}`);
-    if (r.stats[0].errors > 0) problems.push(`${r.stats[0].errors} tick calls threw or timed out in round ${i}`);
+    if (r.tanks[0].errors > 0) problems.push(`${r.tanks[0].errors} tick calls threw or timed out in round ${i}`);
   }
+  const avg = calls ? ms / calls : 0;
+  if (avg > 4) problems.push(`tick took ${avg.toFixed(1)} ms on average; it must average under 2 ms`);
   return [...new Set(problems)].slice(0, 8);
 }
 

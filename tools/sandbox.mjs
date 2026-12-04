@@ -17,7 +17,7 @@ const SEED_SRC = `
 })(__seed);
 `;
 
-const TICK_TIMEOUT_MS = 50;
+const TICK_TIMEOUT_MS = 20;
 const SETUP_TIMEOUT_MS = 1000;
 
 export function loadBot(code, name) {

@@ -1,140 +1,207 @@
-// Runs the tournament and writes replays for the web viewer.
-// Usage: node tools/tournament.mjs [--games 100] [--seed 2026] [--bots bots]
-// Games come in pairs: each maze is played twice with spawn points swapped.
+// Runs the free-for-all tournament and writes replays for the web viewer.
+// Usage: node tools/tournament.mjs [--rounds 100] [--seed 2026] [--bots bots] [--tanks 9] [--workers 5]
+// Each round puts up to `tanks` bots in one maze; if there are more bots than
+// seats, the bots with the fewest rounds so far get the seats.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { C, rng, setupArena, mazeInfo, playRound } from '../engine/game.js';
 import { loadBot } from './sandbox.mjs';
 
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const args = process.argv.slice(2);
-const opt = (name, dflt) => {
-  const i = args.indexOf(`--${name}`);
-  return i >= 0 ? args[i + 1] : dflt;
-};
-const GAMES = Number(opt('games', '100'));
-const SEED = Number(opt('seed', '2026'));
+const RECORD_EVERY = 3;
 
-const botDir = path.resolve(root, opt('bots', 'bots'));
-const metas = fs
-  .readdirSync(botDir)
-  .filter((f) => f.endsWith('.json'))
-  .map((f) => JSON.parse(fs.readFileSync(path.join(botDir, f), 'utf8')))
-  .sort((a, b) => a.id.localeCompare(b.id));
-const bots = Object.fromEntries(
-  metas.map((m) => [m.id, loadBot(fs.readFileSync(path.join(botDir, `${m.id}.js`), 'utf8'), m.id)]),
-);
-
-// every pairing once, in a shuffled order, then repeat until we have enough mazes
-const rand = rng(SEED);
-const pairs = [];
-for (let i = 0; i < metas.length; i++) for (let j = i + 1; j < metas.length; j++) pairs.push([metas[i].id, metas[j].id]);
-for (let i = pairs.length - 1; i > 0; i--) {
-  const j = Math.floor(rand() * (i + 1));
-  [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
+// ---------- worker: plays rounds it is handed ----------
+if (!isMainThread) {
+  const { botDir, outDir } = workerData;
+  const cache = {};
+  const bot = (id) => (cache[id] ??= loadBot(fs.readFileSync(path.join(botDir, `${id}.js`), 'utf8'), id));
+  parentPort.on('message', (job) => {
+    if (!job) return process.exit(0);
+    const arena = setupArena(job.seed, job.bots.length);
+    const info = mazeInfo(arena);
+    const ctrls = job.bots.map((id, k) => bot(id).newRound(info, job.seed * 16 + k));
+    const r = playRound(arena, ctrls, { recordEvery: RECORD_EVERY });
+    // compact frames: half-pixel positions, centiradian angles
+    const frames = r.frames.map((f) => {
+      const g = [f[0]];
+      const n = job.bots.length;
+      for (let i = 0; i < n; i++) {
+        const o = 1 + i * 4;
+        g.push(Math.round(f[o] / 5), Math.round(f[o + 1] / 5), Math.round(f[o + 2] / 10), f[o + 3]);
+      }
+      const s0 = 1 + n * 4;
+      g.push(f[s0]);
+      for (let j = 0; j < f[s0]; j++) {
+        const o = s0 + 1 + j * 4;
+        g.push(f[o], f[o + 1], Math.round(f[o + 2] / 5), Math.round(f[o + 3] / 5));
+      }
+      return g;
+    });
+    const summary = {
+      id: job.id,
+      seed: job.seed,
+      bots: job.bots,
+      ticks: r.ticks,
+      reason: r.reason,
+      tanks: r.tanks,
+    };
+    fs.writeFileSync(
+      path.join(outDir, 'games', `${String(job.id).padStart(3, '0')}.json`),
+      JSON.stringify({ ...summary, walls: arena.walls, frames, events: r.events.filter((e) => e.type === 'hit') }),
+    );
+    parentPort.postMessage(summary);
+  });
+} else {
+  await main();
 }
 
-const outDir = path.join(root, 'web', 'data');
-fs.rmSync(path.join(outDir, 'games'), { recursive: true, force: true });
-fs.mkdirSync(path.join(outDir, 'games'), { recursive: true });
-fs.mkdirSync(path.join(outDir, 'bots'), { recursive: true });
-
-const games = [];
-const t0 = Date.now();
-for (let g = 0; g < GAMES; g++) {
-  const slot = Math.floor(g / 2);
-  const [p, q] = pairs[slot % pairs.length];
-  const swap = g % 2 === 1;
-  const seed = SEED * 1000 + slot;
-  const arena = setupArena(seed, swap);
-  const info = mazeInfo(arena);
-  const ids = [p, q]; // tank 0 is always p; swap moves the spawns, not the colours
-  const ctrls = ids.map((id, k) => bots[id].newRound(info, seed * 2 + k));
-  const r = playRound(arena, ctrls, { recordEvery: 2 });
-  const game = {
-    id: g + 1,
-    seed,
-    swap,
-    bots: ids,
-    winner: r.winner === null ? null : ids[r.winner],
-    reason: r.reason,
-    ticks: r.ticks,
-    shots: r.stats.map((s) => s.shots),
-    errors: r.stats.map((s) => s.errors),
+async function main() {
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  const args = process.argv.slice(2);
+  const opt = (name, dflt) => {
+    const i = args.indexOf(`--${name}`);
+    return i >= 0 ? args[i + 1] : dflt;
   };
-  games.push(game);
-  fs.writeFileSync(
-    path.join(outDir, 'games', `${String(g + 1).padStart(3, '0')}.json`),
-    JSON.stringify({ ...game, walls: arena.walls, frames: r.frames, events: r.events }),
-  );
-  console.log(
-    `game ${String(g + 1).padStart(3)}: ${ids[0]} vs ${ids[1]} -> ${game.winner ?? 'draw'} (${r.reason}, ${(r.ticks / 60).toFixed(1)} s)`,
-  );
-}
+  const ROUNDS = Number(opt('rounds', '100'));
+  const SEED = Number(opt('seed', '2026'));
+  const TANKS = Number(opt('tanks', '9'));
+  const WORKERS = Number(opt('workers', String(Math.max(1, os.cpus().length - 1))));
+  const botDir = path.resolve(root, opt('bots', 'bots'));
+  const outDir = path.join(root, 'web', 'data');
 
-// standings
-const table = Object.fromEntries(metas.map((m) => [m.id, { id: m.id, played: 0, wins: 0, draws: 0, losses: 0, kills: 0, selfDestructs: 0 }]));
-const models = {};
-const vs = {};
-for (const g of games) {
-  const [a, b] = g.bots;
-  for (const id of g.bots) table[id].played++;
-  if (g.winner === null) {
-    table[a].draws++;
-    table[b].draws++;
-  } else {
-    const loser = g.winner === a ? b : a;
-    table[g.winner].wins++;
-    table[loser].losses++;
-    if (g.reason === 'self-destruct') table[loser].selfDestructs++;
-    else table[g.winner].kills++;
-  }
-  const ma = metas.find((m) => m.id === a).model;
-  const mb = metas.find((m) => m.id === b).model;
-  if (ma !== mb) {
-    for (const [mid, id] of [[ma, a], [mb, b]]) {
-      models[mid] ??= { model: mid, played: 0, wins: 0, draws: 0, losses: 0 };
-      models[mid].played++;
-      if (g.winner === null) models[mid].draws++;
-      else if (g.winner === id) models[mid].wins++;
-      else models[mid].losses++;
+  const metas = fs
+    .readdirSync(botDir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(fs.readFileSync(path.join(botDir, f), 'utf8')))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const seats = Math.min(TANKS, metas.length);
+
+  // schedule: fewest appearances first, random tie-break, random seat order
+  const rand = rng(SEED);
+  const count = Object.fromEntries(metas.map((m) => [m.id, 0]));
+  const jobs = [];
+  for (let g = 0; g < ROUNDS; g++) {
+    const pick = metas
+      .map((m) => ({ id: m.id, k: count[m.id] + rand() * 0.5 }))
+      .sort((a, b) => a.k - b.k)
+      .slice(0, seats)
+      .map((x) => x.id);
+    for (let i = pick.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [pick[i], pick[j]] = [pick[j], pick[i]];
     }
+    pick.forEach((id) => count[id]++);
+    jobs.push({ id: g + 1, seed: SEED * 1000 + g, bots: pick });
   }
-  for (const [x, y] of [[a, b], [b, a]]) {
-    vs[x] ??= {};
-    vs[x][y] ??= { w: 0, d: 0, l: 0 };
-    if (g.winner === null) vs[x][y].d++;
-    else if (g.winner === x) vs[x][y].w++;
-    else vs[x][y].l++;
-  }
-}
-const score = (r) => (r.played ? (r.wins + r.draws / 2) / r.played : 0);
-const standings = Object.values(table)
-  .map((r) => ({ ...r, score: Math.round(score(r) * 1000) / 1000 }))
-  .sort((x, y) => y.score - x.score || y.wins - x.wins);
-const modelStandings = Object.values(models)
-  .map((r) => ({ ...r, score: Math.round(score(r) * 1000) / 1000 }))
-  .sort((x, y) => y.score - x.score);
 
-for (const m of metas) fs.copyFileSync(path.join(botDir, `${m.id}.js`), path.join(outDir, 'bots', `${m.id}.js`));
-fs.writeFileSync(
-  path.join(outDir, 'index.json'),
-  JSON.stringify(
-    {
-      generatedAt: new Date().toISOString(),
-      seed: SEED,
-      constants: C,
-      bots: metas.map(({ problems, ...m }) => m),
-      games,
-      standings,
-      models: modelStandings,
-      headToHead: vs,
-    },
-    null,
-    1,
-  ),
-);
-console.log(`\n${GAMES} games in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
-console.table(standings.map((r) => ({ bot: r.id, W: r.wins, D: r.draws, L: r.losses, score: r.score })));
-console.table(modelStandings.map((r) => ({ model: r.model, W: r.wins, D: r.draws, L: r.losses, score: r.score })));
+  fs.rmSync(path.join(outDir, 'games'), { recursive: true, force: true });
+  fs.rmSync(path.join(outDir, 'bots'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(outDir, 'games'), { recursive: true });
+  fs.mkdirSync(path.join(outDir, 'bots'), { recursive: true });
+
+  const t0 = Date.now();
+  const results = [];
+  await new Promise((resolve) => {
+    let next = 0;
+    let running = 0;
+    const startWorker = () => {
+      const w = new Worker(fileURLToPath(import.meta.url), { workerData: { botDir, outDir } });
+      running++;
+      const feed = () => {
+        if (next < jobs.length) w.postMessage(jobs[next++]);
+        else w.postMessage(null);
+      };
+      w.on('message', (summary) => {
+        results.push(summary);
+        const winners = summary.bots.filter((_, i) => summary.tanks[i].place === 1);
+        console.log(
+          `round ${String(summary.id).padStart(3)} (${results.length}/${jobs.length}): ${summary.reason}, ${(summary.ticks / 60).toFixed(1)} s, ` +
+            `winner${winners.length > 1 ? 's' : ''}: ${winners.join(', ') || 'none'}`,
+        );
+        feed();
+      });
+      w.on('exit', () => {
+        if (--running === 0) resolve();
+      });
+      w.on('error', (e) => console.error('worker error', e));
+      feed();
+    };
+    for (let i = 0; i < Math.min(WORKERS, jobs.length); i++) startWorker();
+  });
+  results.sort((a, b) => a.id - b.id);
+
+  // standings
+  const table = Object.fromEntries(
+    metas.map((m) => [m.id, { id: m.id, model: m.model, rounds: 0, points: 0, wins: 0, soleWins: 0, kills: 0, deaths: 0, selfKills: 0, survivalTicks: 0 }]),
+  );
+  for (const g of results) {
+    const n = g.bots.length;
+    g.bots.forEach((id, i) => {
+      const t = g.tanks[i];
+      const row = table[id];
+      row.rounds++;
+      row.points += n - t.place; // 1st of 9 earns 8, last earns 0
+      if (t.place === 1) {
+        row.wins++;
+        if (g.reason === 'last tank standing') row.soleWins++;
+      }
+      row.kills += t.kills;
+      if (t.diedAt !== null) row.deaths++;
+      if (t.selfKill) row.selfKills++;
+      row.survivalTicks += t.diedAt ?? g.ticks;
+    });
+  }
+  const r2 = (x) => Math.round(x * 100) / 100;
+  const standings = Object.values(table)
+    .map((r) => ({
+      ...r,
+      avgPoints: r2(r.points / Math.max(1, r.rounds)),
+      avgKills: r2(r.kills / Math.max(1, r.rounds)),
+      avgSurvival: r2(r.survivalTicks / Math.max(1, r.rounds) / C.TICKS_PER_SECOND),
+    }))
+    .sort((a, b) => b.avgPoints - a.avgPoints || b.kills - a.kills);
+  const models = {};
+  for (const r of standings) {
+    const m = (models[r.model] ??= { model: r.model, bots: 0, rounds: 0, points: 0, wins: 0, soleWins: 0, kills: 0, selfKills: 0 });
+    m.bots++;
+    for (const k of ['rounds', 'points', 'wins', 'soleWins', 'kills', 'selfKills']) m[k] += r[k];
+  }
+  const modelStandings = Object.values(models)
+    .map((m) => ({ ...m, avgPoints: r2(m.points / Math.max(1, m.rounds)), avgKills: r2(m.kills / Math.max(1, m.rounds)) }))
+    .sort((a, b) => b.avgPoints - a.avgPoints);
+  // who killed whom
+  const killMatrix = {};
+  for (const g of results) {
+    g.tanks.forEach((t, i) => {
+      if (t.killedBy === null || t.killedBy === i) return;
+      const killer = g.bots[t.killedBy];
+      killMatrix[killer] ??= {};
+      killMatrix[killer][g.bots[i]] = (killMatrix[killer][g.bots[i]] || 0) + 1;
+    });
+  }
+
+  for (const m of metas) fs.copyFileSync(path.join(botDir, `${m.id}.js`), path.join(outDir, 'bots', `${m.id}.js`));
+  fs.writeFileSync(
+    path.join(outDir, 'index.json'),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        seed: SEED,
+        recordEvery: RECORD_EVERY,
+        constants: C,
+        bots: metas.map(({ problems, ...m }) => m),
+        games: results,
+        standings,
+        models: modelStandings,
+        kills: killMatrix,
+      },
+      null,
+      1,
+    ),
+  );
+  console.log(`\n${ROUNDS} rounds in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
+  console.table(standings.map((r) => ({ bot: r.id, rounds: r.rounds, avgPts: r.avgPoints, wins: r.wins, sole: r.soleWins, kills: r.kills, self: r.selfKills })));
+  console.table(modelStandings.map((r) => ({ model: r.model, avgPts: r.avgPoints, wins: r.wins, kills: r.kills, self: r.selfKills })));
+}

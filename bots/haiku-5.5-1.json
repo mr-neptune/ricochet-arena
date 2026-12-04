@@ -1,9 +1,9 @@
 {
   "id": "haiku-5.5-1",
   "model": "claude-haiku-5-5",
-  "name": "Ricochet Lite",
-  "strategy": "Scans 72 headings with a cheap bounce simulation and fires only at verified hits that avoid self-collision, using a refined fine search near the best angle. Movement evaluates a short lookahead against incoming shells and keeps a preferred distance from the enemy.",
-  "repaired": true,
+  "name": "Dodger Sniper",
+  "strategy": "Each tick, simulate every nearby shell's bounced path and pick the move/turn that keeps my tank farthest from those paths while avoiding walls and facing the nearest enemy. Fire with lead when the enemy is aligned, within range, and has a clear line of sight.",
+  "repaired": false,
   "problems": [],
-  "seconds": 1570
+  "seconds": 59
 }

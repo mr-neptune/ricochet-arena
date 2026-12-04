@@ -1,151 +1,182 @@
-// Sentry by claude-haiku-5-5
-// The bot holds position and only moves to dodge predicted shell passes, and it fires only at pre-verified shots that bounce off walls to reach the enemy's linearly predicted position without self-collision. It treats the turret as its main weapon and the body as a shield, rather than chasing or kiting.
+// Turret Camper by claude-haiku-5-5
+// Plans a hiding cell far from enemies, out of their direct sight lines and preferably in a dead end, then camps there and turns to aim at any enemy with a clear line of sight, firing only when aligned. It never dodges shells and relies on stationary, line-of-sight ambushes.
 function makeBot(info) {
   const C = info.constants;
-  const walls = info.maze.walls;
-  const TWO_PI = Math.PI * 2;
-  const HIT = C.TANK_R + C.SHELL_R;
-  const MUZ = HIT + 1;
-  const GRACE = C.SELF_GRACE;
-  const HEADINGS = 90;
-  const LOOK = 220;
-  const DODGE_T = 45;
-  const PREF = 280;
+  const M = info.maze;
+  const COLS = M.cols, ROWS = M.rows, CELL = M.cell;
+  const N = COLS * ROWS;
+  const TAU = Math.PI * 2;
+  const walls = M.walls;
+  const cells = M.cells;
+  const MAXS = C.MAX_SHELLS || 5;
 
-  let prevEnemy = null;
-  let ev = { x: 0, y: 0 };
-  let aim = null;
-  let tickNo = 0;
-
-  function wrap(a) {
-    while (a > Math.PI) a -= TWO_PI;
-    while (a <= -Math.PI) a += TWO_PI;
+  const wrap = (a) => {
+    while (a > Math.PI) a -= TAU;
+    while (a <= -Math.PI) a += TAU;
     return a;
-  }
+  };
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-  function clamp1(v) {
-    return v > 1 ? 1 : v < -1 ? -1 : v;
-  }
-
-  function blocked(x, y, pad) {
+  const inWall = (x, y) => {
     for (let i = 0; i < walls.length; i++) {
       const w = walls[i];
-      if (x >= w.x - pad && x <= w.x + w.w + pad &&
-          y >= w.y - pad && y <= w.y + w.h + pad) return true;
+      if (x >= w.x && x <= w.x + w.w && y >= w.y && y <= w.y + w.h) return true;
     }
     return false;
-  }
+  };
 
-  // Two half-steps per tick, with per-axis mirror bounce off walls.
-  function stepShell(s) {
-    for (let h = 0; h < 2; h++) {
-      const nx = s.x + s.vx / 2;
-      if (blocked(nx, s.y, 0)) s.vx = -s.vx; else s.x = nx;
-      const ny = s.y + s.vy / 2;
-      if (blocked(s.x, ny, 0)) s.vy = -s.vy; else s.y = ny;
+  const clearLine = (x1, y1, x2, y2) => {
+    const n = Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 3);
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      if (inWall(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) return false;
     }
+    return true;
+  };
+
+  const cellOf = (x, y) => {
+    const c = clamp(Math.floor(x / CELL), 0, COLS - 1);
+    const r = clamp(Math.floor(y / CELL), 0, ROWS - 1);
+    return r * COLS + c;
+  };
+  const cxOf = (i) => ((i % COLS) + 0.5) * CELL;
+  const cyOf = (i) => (Math.floor(i / COLS) + 0.5) * CELL;
+
+  // Precompute adjacency and wall counts per cell.
+  const adj = new Array(N);
+  const wallCount = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const r = Math.floor(i / COLS), c = i % COLS, cl = cells[r][c];
+    const out = [];
+    if (!cl.n && r > 0) out.push(i - COLS);
+    if (!cl.s && r < ROWS - 1) out.push(i + COLS);
+    if (!cl.w && c > 0) out.push(i - 1);
+    if (!cl.e && c < COLS - 1) out.push(i + 1);
+    adj[i] = out;
+    wallCount[i] = (cl.n ? 1 : 0) + (cl.e ? 1 : 0) + (cl.s ? 1 : 0) + (cl.w ? 1 : 0);
   }
 
-  // Find a heading whose bounced shell hits the enemy (linear lead)
-  // without ever hitting our own tank after grace. Returns null if none.
-  function findShot(me, en) {
-    const SP = C.SHELL_SPEED;
-    for (let i = 0; i < HEADINGS; i++) {
-      const a = -Math.PI + (i + 0.5) * TWO_PI / HEADINGS;
-      const c = Math.cos(a), sn = Math.sin(a);
-      const sh = {
-        x: me.x + c * MUZ,
-        y: me.y + sn * MUZ,
-        vx: c * SP,
-        vy: sn * SP,
-      };
-      if (blocked(sh.x, sh.y, 0)) continue;
-      for (let t = 1; t <= LOOK; t++) {
-        stepShell(sh);
-        if (t > GRACE) {
-          const dx = sh.x - me.x, dy = sh.y - me.y;
-          if (dx * dx + dy * dy < HIT * HIT) break; // would self-hit
+  const bfs = (start) => {
+    const dist = new Int32Array(N).fill(-1);
+    const par = new Int32Array(N).fill(-1);
+    const q = [start];
+    dist[start] = 0;
+    for (let h = 0; h < q.length; h++) {
+      const u = q[h];
+      for (const v of adj[u]) {
+        if (dist[v] < 0) {
+          dist[v] = dist[u] + 1;
+          par[v] = u;
+          q.push(v);
         }
-        const ex = en.x + ev.x * t - sh.x;
-        const ey = en.y + ev.y * t - sh.y;
-        if (ex * ex + ey * ey < HIT * HIT) return a;
       }
     }
-    return null;
-  }
+    return { dist, par };
+  };
 
-  // Estimated danger of being at (px,py) moving with (dvx,dvy) per tick,
-  // from linear closest-approach against every shell that can hit us.
-  function threat(px, py, dvx, dvy, shells) {
-    let cost = 0;
-    for (let i = 0; i < shells.length; i++) {
-      const s = shells[i];
-      if (s.mine && s.age <= GRACE) continue;
-      const rx = s.x - px, ry = s.y - py;
-      const vx = s.vx - dvx, vy = s.vy - dvy;
-      const vv = vx * vx + vy * vy;
-      if (vv < 1e-9) continue;
-      const raw = -(rx * vx + ry * vy) / vv;
-      if (raw <= 0 || raw > DODGE_T) continue;
-      const d = Math.hypot(rx + vx * raw, ry + vy * raw);
-      if (d < HIT + 8) cost += (HIT + 8 - d) * (2 - raw / DODGE_T);
+  let path = [];
+  let lastPlan = -100000;
+
+  const plan = (me, enemies, tick) => {
+    const here = cellOf(me.x, me.y);
+    const { dist, par } = bfs(here);
+
+    // Base score: distance from enemies, travel cost, and a dead-end bonus.
+    const cands = [];
+    for (let j = 0; j < N; j++) {
+      if (dist[j] < 0) continue;
+      const x = cxOf(j), y = cyOf(j);
+      let near = Infinity;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - x, e.y - y);
+        if (d < near) near = d;
+      }
+      const score = Math.min(near, 400) - 3 * dist[j] + (wallCount[j] >= 3 ? 80 : 0);
+      cands.push({ j, score });
     }
-    return cost;
-  }
+    cands.sort((a, b) => b.score - a.score);
+
+    // Refine the top candidates by penalising cells that enemies can see directly.
+    let bestJ = here, bestS = -Infinity;
+    const top = Math.min(8, cands.length);
+    for (let k = 0; k < top; k++) {
+      const { j, score } = cands[k];
+      let s = score;
+      for (const e of enemies) {
+        if (clearLine(cxOf(j), cyOf(j), e.x, e.y)) s -= 120;
+      }
+      if (s > bestS) { bestS = s; bestJ = j; }
+    }
+
+    // Reconstruct the path from here to the chosen cell.
+    const p = [];
+    let u = bestJ;
+    while (u !== here && u >= 0) {
+      p.push(u);
+      u = par[u];
+    }
+    p.reverse();
+    path = p;
+    lastPlan = tick;
+  };
 
   return {
     tick(obs) {
-      tickNo++;
       const me = obs.self;
-      const en = obs.enemy;
+      const enemies = obs.enemies || [];
+      if (enemies.length === 0) return { move: 0, turn: 0, fire: false };
 
-      if (prevEnemy) ev = { x: en.x - prevEnemy.x, y: en.y - prevEnemy.y };
-      prevEnemy = { x: en.x, y: en.y };
-
-      const canFire = me.cooldown <= 0 && me.shellsLive < C.MAX_SHELLS;
-      if (canFire && (aim === null || tickNo % 3 === 0)) {
-        aim = findShot(me, en);
+      if (obs.tick - lastPlan >= 60 || (path.length === 0 && obs.tick - lastPlan >= 20)) {
+        plan(me, enemies, obs.tick);
       }
-      const aimOk = canFire && aim !== null;
-      const desired = aimOk ? aim : Math.atan2(en.y - me.y, en.x - me.x);
-      const turnP = clamp1(wrap(desired - me.angle) / C.TURN_RATE);
 
-      // Choose a movement: mostly stay still, dodge if needed.
-      let best = null;
-      let bestScore = -Infinity;
-      const turns = [turnP, 0, 1, -1];
-      for (const move of [0, 1, -1]) {
-        for (const turn of turns) {
-          const ang = me.angle + turn * C.TURN_RATE;
-          const c = Math.cos(ang), sn = Math.sin(ang);
-          const sp = move > 0 ? C.TANK_SPEED * move : C.TANK_REVERSE * move;
-          const dvx = c * sp, dvy = sn * sp;
-          const nx = me.x + dvx, ny = me.y + dvy;
-          if (blocked(nx, ny, C.TANK_R)) continue;
-          const d = Math.hypot(en.x - nx, en.y - ny);
-          const score =
-            -100 * threat(nx, ny, dvx, dvy, obs.shells) -
-            3 * Math.abs(wrap(desired - ang)) -
-            0.02 * Math.abs(d - PREF) -
-            (move !== 0 ? 0.5 : 0);
-          if (score > bestScore) {
-            bestScore = score;
-            best = { move, turn };
-          }
+      // Drop waypoints we have reached.
+      while (path.length && Math.hypot(cxOf(path[0]) - me.x, cyOf(path[0]) - me.y) < 10) {
+        path.shift();
+      }
+
+      // Nearest enemy with a clear direct line of sight.
+      let vis = null, vd = Infinity;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - me.x, e.y - me.y);
+        if (d < vd && clearLine(me.x, me.y, e.x, e.y)) { vd = d; vis = e; }
+      }
+
+      // Aim target: visible enemy, else the nearest enemy.
+      let aimAt = vis;
+      if (!aimAt) {
+        let nd = Infinity;
+        for (const e of enemies) {
+          const d = Math.hypot(e.x - me.x, e.y - me.y);
+          if (d < nd) { nd = d; aimAt = e; }
         }
       }
+      const aimDiff = wrap(Math.atan2(aimAt.y - me.y, aimAt.x - me.x) - me.angle);
 
-      if (!best) return { move: 0, turn: turnP, fire: false };
-
-      const afterTurn = me.angle + best.turn * C.TURN_RATE;
       const fire =
-        aimOk &&
-        best.move === 0 &&
-        me.cooldown <= 0 &&
-        me.shellsLive < C.MAX_SHELLS &&
-        Math.abs(wrap(aim - afterTurn)) < 0.03;
+        vis !== null &&
+        Math.abs(aimDiff) < 0.1 &&
+        me.cooldown === 0 &&
+        me.shellsLive < MAXS;
 
-      return { move: best.move, turn: best.turn, fire };
+      let move = 0, turn = 0;
+      if (vis && path.length === 0) {
+        // Camp: stay still and track the visible enemy.
+        turn = clamp(aimDiff * 6, -1, 1);
+        move = 0;
+      } else if (path.length) {
+        // Travel to the hiding spot.
+        const wx = cxOf(path[0]), wy = cyOf(path[0]);
+        const diff = wrap(Math.atan2(wy - me.y, wx - me.x) - me.angle);
+        turn = clamp(diff * 5, -1, 1);
+        move = Math.abs(diff) < 0.7 ? 1 : 0.15;
+      } else {
+        // Nothing to do: just keep the turret pointed at the nearest enemy.
+        turn = clamp(aimDiff * 4, -1, 1);
+        move = 0;
+      }
+
+      return { move, turn, fire };
     },
   };
 }

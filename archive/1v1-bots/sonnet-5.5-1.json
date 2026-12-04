@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-1",
+  "model": "claude-sonnet-5-5",
+  "name": "Bank Shot",
+  "strategy": "Simulates incoming shells to pick moves it can survive, searches for direct and ricochet shots over several ticks, and fires when a shot covers enough of the enemy's likely escape paths. Precomputed wall grids and strict work and time budgets keep each tick cheap.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 1428
+}

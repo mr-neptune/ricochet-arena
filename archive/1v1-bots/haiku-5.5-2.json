@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-2",
+  "model": "claude-haiku-5-5",
+  "name": "Sentry",
+  "strategy": "The bot holds position and only moves to dodge predicted shell passes, and it fires only at pre-verified shots that bounce off walls to reach the enemy's linearly predicted position without self-collision. It treats the turret as its main weapon and the body as a shield, rather than chasing or kiting.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 90
+}

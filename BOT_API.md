@@ -1,9 +1,9 @@
 # Ricochet Arena bot API
 
-Ricochet Arena is a top-down duel between two tanks in a random maze. Every
-shell ricochets off walls. A tank dies the moment any shell touches it,
-including its own. The last tank alive wins the round; after 60 seconds the
-round is a draw.
+Ricochet Arena is a top-down free-for-all between 9 tanks in a random maze.
+Every shell ricochets off walls. A tank dies the moment any shell touches it,
+including its own. The last tank alive wins the round. After 90 seconds the
+round ends and every survivor shares first place.
 
 ## Rules
 
@@ -11,8 +11,8 @@ All units are pixels and ticks. The game runs at 60 ticks per second.
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `COLS` × `ROWS` | 9 × 6 | maze cells |
-| `CELL` | 64 | cell size; the arena is 576 × 384, origin at the top-left, y grows downward |
+| `COLS` × `ROWS` | 15 × 10 | maze cells |
+| `CELL` | 64 | cell size; the arena is 960 × 640, origin at the top-left, y grows downward |
 | `WALL` | 4 | wall thickness, centred on grid lines |
 | `TANK_R` | 11 | tank hit-circle radius |
 | `TANK_SPEED` | 1.6 | px per tick moving forward at `move = 1` |
@@ -24,11 +24,11 @@ All units are pixels and ticks. The game runs at 60 ticks per second.
 | `MAX_SHELLS` | 5 | live shells per tank; you cannot fire while 5 of yours are in flight |
 | `FIRE_COOLDOWN` | 12 | ticks between your shots |
 | `SELF_GRACE` | 6 | a new shell cannot hit its owner for its first 6 ticks; after that it can |
-| `MAX_TICKS` | 3600 | round length; reaching it is a draw |
+| `MAX_TICKS` | 5400 | round length (90 s); survivors at the end share first place |
 
 Each tick:
 
-1. Both bots receive an observation and return an action at the same time.
+1. Every living bot receives an observation and returns an action at the same time.
 2. Tanks turn (`angle += turn * TURN_RATE`), then move along their heading
    (`x += cos(angle) * speed`, `y += sin(angle) * speed`). Tanks slide along
    walls and push each other apart; they never pass through walls.
@@ -41,7 +41,10 @@ Each tick:
    that movement is undone and that velocity component is negated (a perfect
    mirror bounce off axis-aligned walls).
 5. A shell whose centre comes within `TANK_R + SHELL_R` of a living tank
-   destroys it. If both tanks die on the same tick, the round is a draw.
+   destroys it and disappears. The shell's owner is credited with the kill
+   (unless it hit its owner). Destroyed tanks are removed from the arena; their
+   shells already in flight keep bouncing until they expire.
+6. The round ends when one tank or none is left, or at `MAX_TICKS`.
 
 Angles are radians in `(-π, π]`. Angle 0 points right (+x) and positive
 angles turn clockwise on screen, because y grows downward.
@@ -74,7 +77,7 @@ keep state in closures between calls.
                SHELL_R, SHELL_SPEED, SHELL_LIFE, MAX_SHELLS, FIRE_COOLDOWN,
                SELF_GRACE, MAX_TICKS, TICKS_PER_SECOND },
   maze: {
-    cols: 9, rows: 6, cell: 64, width: 576, height: 384,
+    cols: 15, rows: 10, cell: 64, width: 960, height: 640,
     // cells[row][col] = { n, e, s, w }: true means a wall on that side
     cells: [[{ n: true, e: false, s: true, w: true }, ...], ...],
     // the same walls as axis-aligned rectangles, merged into runs; use these
@@ -88,17 +91,19 @@ keep state in closures between calls.
 
 ```js
 {
-  tick: 1,            // 1 .. 3600
-  ticksLeft: 3599,
-  self:  { x, y, angle, cooldown, shellsLive },
-  enemy: { x, y, angle },
-  shells: [           // every shell in the arena, yours and the enemy's
-    { x, y, vx, vy, mine: true, age: 10, ttl: 530 },
+  tick: 1,            // 1 .. 5400
+  ticksLeft: 5399,
+  self:    { id, x, y, angle, cooldown, shellsLive },
+  enemies: [{ id, x, y, angle }, ...],  // every other living tank (up to 8)
+  enemy:   { id, x, y, angle } | null,  // convenience: the nearest living enemy
+  shells: [           // every shell in the arena, from every tank
+    { x, y, vx, vy, owner: 3, mine: false, age: 10, ttl: 530 },
   ],
 }
 ```
 
-Full information: you always see the enemy and every shell, through walls.
+Full information: you always see every tank and every shell, through walls.
+Tank ids are 0-8 and stay fixed for the round.
 
 ### Action
 
@@ -112,14 +117,17 @@ speed.
 
 ## Limits
 
-- Each `tick` call must return within 50 ms, and should normally take well
-  under 1 ms. A call that throws or times out counts as an idle action
+- Each `tick` call must return within 20 ms. Nine bots share every tick and
+  the tournament runs many rounds, so aim for under 2 ms on average. A call
+  that throws or times out counts as an idle action
   (`{ move: 0, turn: 0, fire: false }`).
 - `Math.random()` works and is seeded per round, so results are reproducible.
 - Keep the whole bot in one file, under about 400 lines.
 
 ## Tournament
 
-Bots play 1v1 rounds against bots written by other models and against
-other bots from the same model. Every maze is played twice with the spawn
-points swapped. Rankings use wins, losses, and draws.
+Every round is a free-for-all between all 9 bots: 3 from each of several
+Claude models, possibly including other bots from your own model. Spawn
+points are random cells spread out across the maze. Over many rounds, bots
+are ranked by average placement points (last standing earns the most) and
+kills.

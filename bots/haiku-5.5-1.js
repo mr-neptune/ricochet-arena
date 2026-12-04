@@ -1,149 +1,139 @@
-// Ricochet Lite by claude-haiku-5-5
-// Scans 72 headings with a cheap bounce simulation and fires only at verified hits that avoid self-collision, using a refined fine search near the best angle. Movement evaluates a short lookahead against incoming shells and keeps a preferred distance from the enemy.
+// Dodger Sniper by claude-haiku-5-5
+// Each tick, simulate every nearby shell's bounced path and pick the move/turn that keeps my tank farthest from those paths while avoiding walls and facing the nearest enemy. Fire with lead when the enemy is aligned, within range, and has a clear line of sight.
 function makeBot(info) {
-  const C = info.constants;
-  const W = info.maze.width, H = info.maze.height;
-  const S = C.SHELL_SPEED, TR = C.TANK_R, SR = C.SHELL_R, HIT = TR + SR;
-  const GRACE = C.SELF_GRACE;
-  const AIM_K = 150, HT = 10;
+  const K = info.constants;
+  const WALLS = info.maze.walls;
+  const AW = info.maze.width, AH = info.maze.height;
+  const TR = K.TANK_R, SR = K.SHELL_R, CLR = TR + SR;
+  const HOR = 30;
 
-  const wallG = new Uint8Array(W * H);
-  const tankG = new Uint8Array(W * H);
-  const paint = (g, x0, y0, x1, y1) => {
-    const xa = Math.max(0, Math.floor(x0)), xb = Math.min(W - 1, Math.ceil(x1) - 1);
-    const ya = Math.max(0, Math.floor(y0)), yb = Math.min(H - 1, Math.ceil(y1) - 1);
-    for (let y = ya; y <= yb; y++)
-      for (let x = xa; x <= xb; x++) g[y * W + x] = 1;
-  };
-  for (const r of info.maze.walls) {
-    paint(wallG, r.x, r.y, r.x + r.w, r.y + r.h);
-    paint(tankG, r.x - TR, r.y - TR, r.x + r.w + TR, r.y + r.h + TR);
+  // point-in-wall test; pad expands walls (tank radius) and bounds
+  function inWall(x, y, pad) {
+    if (x < pad || y < pad || x > AW - pad || y > AH - pad) return true;
+    for (let i = 0; i < WALLS.length; i++) {
+      const w = WALLS[i];
+      if (x > w.x - pad && x < w.x + w.w + pad &&
+          y > w.y - pad && y < w.y + w.h + pad) return true;
+    }
+    return false;
   }
 
-  const inG = (g, x, y) => {
-    const ix = Math.floor(x), iy = Math.floor(y);
-    if (ix < 0 || iy < 0 || ix >= W || iy >= H) return true;
-    return g[iy * W + ix] === 1;
-  };
+  function wrap(d) {
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d <= -Math.PI) d += 2 * Math.PI;
+    return d;
+  }
 
-  // Shared scratch shell state (avoids allocation in hot loops).
-  const P = { x: 0, y: 0, vx: 0, vy: 0 };
-  const stepP = () => {
-    for (let h = 0; h < 2; h++) {
-      const nx = P.x + P.vx / 2;
-      if (inG(wallG, nx, P.y)) P.vx = -P.vx; else P.x = nx;
-      const ny = P.y + P.vy / 2;
-      if (inG(wallG, P.x, ny)) P.vy = -P.vy; else P.y = ny;
+  function clearLine(x1, y1, x2, y2) {
+    const d = Math.hypot(x2 - x1, y2 - y1);
+    const n = Math.max(1, Math.ceil(d / 6));
+    for (let i = 1; i < n; i++) {
+      const t = i / n;
+      if (inWall(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, 0)) return false;
     }
-  };
+    return true;
+  }
 
-  const nd = (a) => {
-    a = (a + Math.PI) % (2 * Math.PI);
-    if (a < 0) a += 2 * Math.PI;
-    return a - Math.PI;
-  };
-  const ad = (a, b) => nd(a - b);
-
-  // >0: tick at which shell hits enemy; -2: would hit self; -1: nothing.
-  const simShot = (x0, y0, ang, en, ev) => {
-    const d = TR + SR + 1;
-    let x = x0 + Math.cos(ang) * d, y = y0 + Math.sin(ang) * d;
-    if (inG(wallG, x, y)) { x = x0; y = y0; }
-    P.x = x; P.y = y; P.vx = S * Math.cos(ang); P.vy = S * Math.sin(ang);
-    for (let k = 1; k <= AIM_K; k++) {
-      stepP();
-      if (k > GRACE) {
-        const sx = P.x - x0, sy = P.y - y0;
-        if (sx * sx + sy * sy < (HIT + 3) * (HIT + 3)) return -2;
+  // simulate a shell's future positions (with bounces), two half-steps per tick
+  function simShell(s, out) {
+    let x = s.x, y = s.y, vx = s.vx, vy = s.vy;
+    const steps = Math.min(HOR, s.ttl);
+    for (let k = 0; k < steps; k++) {
+      for (let h = 0; h < 2; h++) {
+        const nx = x + vx * 0.5;
+        if (inWall(nx, y, 0)) vx = -vx; else x = nx;
+        const ny = y + vy * 0.5;
+        if (inWall(x, ny, 0)) vy = -vy; else y = ny;
       }
-      const dx = P.x - (en.x + ev.x * k), dy = P.y - (en.y + ev.y * k);
-      if (dx * dx + dy * dy < HIT * HIT) return k;
+      out[k] = [x, y];
     }
-    return -1;
-  };
-
-  let prevE = null;
-  let ev = { x: 0, y: 0 };
+    return steps;
+  }
 
   return {
     tick(obs) {
-      try {
-        const self = obs.self, en = obs.enemy;
-        if (prevE) ev = { x: en.x - prevE.x, y: en.y - prevE.y };
-        prevE = { x: en.x, y: en.y };
+      const me = obs.self;
+      const x = me.x, y = me.y, a = me.angle;
 
-        // Coarse scan over 72 headings, keep the one closest to current heading.
-        let aimA = null, bestDiff = Infinity;
-        for (let i = 0; i < 72; i++) {
-          const a = -Math.PI + i * (Math.PI / 36);
-          if (simShot(self.x, self.y, a, en, ev) > 0) {
-            const df = Math.abs(ad(a, self.angle));
-            if (df < bestDiff) { bestDiff = df; aimA = a; }
-          }
-        }
-        // Fine refinement around the best coarse hit.
-        if (aimA !== null) {
-          const c = aimA;
-          let fineBest = null, fineDiff = Infinity;
-          for (let j = -9; j <= 9; j++) {
-            const a = c + j * 0.01;
-            if (simShot(self.x, self.y, a, en, ev) > 0) {
-              const df = Math.abs(ad(a, self.angle));
-              if (df < fineDiff) { fineDiff = df; fineBest = a; }
-            }
-          }
-          if (fineBest !== null) aimA = fineBest;
-        }
-        if (aimA === null) aimA = Math.atan2(en.y - self.y, en.x - self.x);
+      // precompute trajectories of nearby shells
+      const shells = [];
+      for (const s of obs.shells) {
+        if (Math.hypot(s.x - x, s.y - y) > 450) continue;
+        const traj = new Array(HOR);
+        const n = simShell(s, traj);
+        if (n > 0) shells.push({ traj, n });
+      }
 
-        // Fire only if the current heading yields a verified hit.
-        const exact = simShot(self.x, self.y, self.angle, en, ev);
-        const fire = exact > 0 && self.cooldown <= 0 && self.shellsLive < C.MAX_SHELLS;
+      // nearest enemy and lead-aimed angle
+      let tgt = null, best = Infinity;
+      for (const e of obs.enemies) {
+        const d = Math.hypot(e.x - x, e.y - y);
+        if (d < best) { best = d; tgt = e; }
+      }
+      let aimAng = a;
+      if (tgt) {
+        const lead = 0.5 * K.TANK_SPEED * (best / K.SHELL_SPEED);
+        const ax = tgt.x + Math.cos(tgt.angle) * lead;
+        const ay = tgt.y + Math.sin(tgt.angle) * lead;
+        aimAng = Math.atan2(ay - y, ax - x);
+      }
 
-        // Precompute short paths of incoming / own shells.
-        const threats = [];
-        for (const sh of (obs.shells || [])) {
-          P.x = sh.x; P.y = sh.y; P.vx = sh.vx; P.vy = sh.vy;
-          const xs = new Array(HT), ys = new Array(HT);
-          for (let k = 0; k < HT; k++) {
-            stepP();
-            xs[k] = P.x; ys[k] = P.y;
-          }
-          threats.push({ xs, ys, mine: sh.mine, age: sh.age, ttl: sh.ttl });
-        }
+      // evaluate candidate actions
+      let bestScore = -Infinity;
+      let bestMv = 0, bestTn = 0;
+      for (const mv of [1, 0, -1]) {
+        for (const tn of [-1, 0, 1]) {
+          const na = a + tn * K.TURN_RATE;
+          const sp = mv > 0 ? K.TANK_SPEED * mv : K.TANK_REVERSE * mv;
+          const dx = sp * Math.cos(na), dy = sp * Math.sin(na);
 
-        // Evaluate movement candidates.
-        const MS = [-1, 0, 1], TS = [-1, -0.5, 0, 0.5, 1];
-        let best = { m: 0, t: 0 }, bestCost = Infinity;
-        for (const m of MS) {
-          for (const t of TS) {
-            let px = self.x, py = self.y, a = self.angle;
-            const sp = m > 0 ? C.TANK_SPEED * m : C.TANK_REVERSE * m;
-            let hits = 0, blocked = 0;
-            for (let k = 1; k <= HT; k++) {
-              a += t * C.TURN_RATE;
-              const nx = px + Math.cos(a) * sp, ny = py + Math.sin(a) * sp;
-              if (!inG(tankG, nx, ny)) { px = nx; py = ny; } else blocked++;
-              for (const th of threats) {
-                if (k > th.ttl) continue;
-                if (th.mine && th.age + k <= GRACE) continue;
-                const dx = th.xs[k - 1] - px, dy = th.ys[k - 1] - py;
-                if (dx * dx + dy * dy < (HIT + 2) * (HIT + 2)) hits++;
+          let minM = 80;
+          let hitWall = false;
+          for (let k = 1; k <= HOR; k++) {
+            const px = x + dx * k, py = y + dy * k;
+            if (inWall(px, py, TR)) { hitWall = true; break; }
+            for (let j = 0; j < shells.length; j++) {
+              const sh = shells[j];
+              if (k - 1 < sh.n) {
+                const q = sh.traj[k - 1];
+                const m = Math.hypot(px - q[0], py - q[1]) - CLR;
+                if (m < minM) minM = m;
               }
             }
-            const na = self.angle + t * C.TURN_RATE;
-            const dE = Math.hypot(en.x - px, en.y - py);
-            const cost = hits * 100 + blocked * 5
-                       + Math.abs(ad(na, aimA)) * 2
-                       + Math.abs(dE - 240) / 60;
-            if (cost < bestCost) { bestCost = cost; best = { m, t }; }
+          }
+
+          let score = minM;
+          if (hitWall) score -= 500;
+          if (tgt) score -= 0.5 * Math.abs(wrap(na - aimAng));
+          if (mv === 1) score += 1;
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestMv = mv;
+            bestTn = tn;
           }
         }
-
-        return { move: best.m, turn: best.t, fire };
-      } catch (e) {
-        return { move: 0, turn: 0, fire: false };
       }
+
+      // turn toward aim when the chosen turn is neutral and no danger
+      if (tgt && bestTn === 0 && bestMv !== 0) {
+        const diff = wrap(aimAng - a);
+        if (Math.abs(diff) > 0.02) bestTn = diff > 0 ? 1 : -1;
+      }
+
+      // firing decision
+      let fire = false;
+      if (tgt && me.cooldown <= 0 && me.shellsLive < K.MAX_SHELLS) {
+        const diff = Math.abs(wrap(aimAng - a));
+        const tol = Math.atan2(TR * 0.9, best);
+        const mx = x + Math.cos(a) * (CLR + 1);
+        const my = y + Math.sin(a) * (CLR + 1);
+        if (diff < tol && !inWall(mx, my, 0) && clearLine(x, y, tgt.x, tgt.y)) {
+          fire = true;
+        }
+      }
+
+      return { move: bestMv, turn: bestTn, fire };
     },
   };
 }

@@ -1,9 +1,9 @@
 {
   "id": "opus-5.5-3",
   "model": "claude-opus-5-5",
-  "name": "Corner Sentinel",
-  "strategy": "It plays a positional game instead of chasing. It picks a covered cell about three maze steps from the enemy by BFS, scans ricochet angles every few ticks for shots that hit the enemy (assumed either still or moving in a straight line), and fires only when the shot cannot come back at itself first. Every tick it checks 24 move/turn plans against the exact paths of all live shells and a possible enemy shot so dodging comes first, and it moves closer to the enemy as the clock runs down to avoid draws.",
+  "name": "Bank Hunter",
+  "strategy": "An aggressive predator that hunts the nearest enemy by maze path distance. It scans 96 headings for direct or ricochet shots that reach an enemy (leading its movement) and never return to itself, then stops, turns, and fires along the best one. A two-stage lookahead against every simulated shell overrides any move that would get it hit.",
   "repaired": false,
   "problems": [],
-  "seconds": 121
+  "seconds": 157
 }

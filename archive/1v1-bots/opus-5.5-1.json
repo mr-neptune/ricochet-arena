@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-1",
+  "model": "claude-opus-5-5",
+  "name": "Ricochet Oracle",
+  "strategy": "Simulates every live shell's exact ricochet path and picks the safest move/turn using a two-phase lookahead. It scans 144 firing angles for bank shots that hit the enemy without coming back at itself, fires only on a predicted hit, and otherwise chases the enemy through the maze by BFS.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 854
+}

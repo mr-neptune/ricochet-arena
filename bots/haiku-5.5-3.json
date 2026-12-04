@@ -1,9 +1,9 @@
 {
   "id": "haiku-5.5-3",
   "model": "claude-haiku-5-5",
-  "name": "Spin Barrage",
-  "strategy": "The tank orbits in place while constantly sweeping its turret, firing a steady barrage of self-safe bounce shots to deny the arena instead of aiming at the enemy. It sidesteps only when an enemy shell is predicted to pass close.",
-  "repaired": false,
+  "name": "Lead Chaser",
+  "strategy": "Pursue the nearest enemy aggressively, leading its tracked velocity and firing only on clear straight lines of fire, with no bounce simulation. Dodge any incoming shell whose straight-line closest approach threatens my tank by stepping sideways off its path.",
+  "repaired": true,
   "problems": [],
-  "seconds": 42
+  "seconds": 384
 }

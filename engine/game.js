@@ -1,9 +1,9 @@
-// Ricochet Arena: a deterministic two-tank maze duel with bouncing shells.
+// Ricochet Arena: a deterministic free-for-all tank battle in a maze with bouncing shells.
 // Shared by the Node tournament runner and the browser viewer.
 
 export const C = Object.freeze({
-  COLS: 9,
-  ROWS: 6,
+  COLS: 15,
+  ROWS: 10,
   CELL: 64,
   WALL: 4, // wall thickness, centred on grid lines
   TANK_R: 11,
@@ -16,7 +16,7 @@ export const C = Object.freeze({
   MAX_SHELLS: 5, // live shells per tank
   FIRE_COOLDOWN: 12, // ticks between shots
   SELF_GRACE: 6, // ticks after firing during which a shell cannot hit its owner
-  MAX_TICKS: 3600, // 60 s at 60 ticks/s, then the round is a draw
+  MAX_TICKS: 5400, // 90 s at 60 ticks/s, then every survivor shares the win
   TICKS_PER_SECOND: 60,
 });
 
@@ -163,56 +163,64 @@ function resolveCircle(p, rad, walls) {
   }
 }
 
-// cells at least `minDist` maze steps apart
-function pickSpawns(cells, rand) {
-  const { COLS, ROWS, CELL } = C;
-  const dist = (sr, sc) => {
-    const d = cells.map((row) => row.map(() => -1));
-    d[sr][sc] = 0;
-    const q = [[sr, sc]];
-    while (q.length) {
-      const [r, c] = q.shift();
-      const cell = cells[r][c];
-      const next = [];
-      if (!cell.n) next.push([r - 1, c]);
-      if (!cell.s) next.push([r + 1, c]);
-      if (!cell.w) next.push([r, c - 1]);
-      if (!cell.e) next.push([r, c + 1]);
-      for (const [nr, nc] of next) {
-        if (d[nr][nc] < 0) {
-          d[nr][nc] = d[r][c] + 1;
-          q.push([nr, nc]);
-        }
+function mazeDistances(cells, sr, sc) {
+  const d = cells.map((row) => row.map(() => -1));
+  d[sr][sc] = 0;
+  const q = [[sr, sc]];
+  for (let h = 0; h < q.length; h++) {
+    const [r, c] = q[h];
+    const cell = cells[r][c];
+    const next = [];
+    if (!cell.n) next.push([r - 1, c]);
+    if (!cell.s) next.push([r + 1, c]);
+    if (!cell.w) next.push([r, c - 1]);
+    if (!cell.e) next.push([r, c + 1]);
+    for (const [nr, nc] of next) {
+      if (d[nr][nc] < 0) {
+        d[nr][nc] = d[r][c] + 1;
+        q.push([nr, nc]);
       }
     }
-    return d;
-  };
-  for (let tries = 0; ; tries++) {
-    const a = [Math.floor(rand() * ROWS), Math.floor(rand() * COLS)];
-    const b = [Math.floor(rand() * ROWS), Math.floor(rand() * COLS)];
-    const d = dist(a[0], a[1])[b[0]][b[1]];
-    const manhattan = Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
-    if ((d >= 6 && manhattan >= 4) || tries > 500) {
-      const toXY = ([r, c]) => ({ x: (c + 0.5) * CELL, y: (r + 0.5) * CELL });
-      const angle = () => Math.floor(rand() * 4) * (Math.PI / 2);
-      return [
-        { ...toXY(a), angle: angle() },
-        { ...toXY(b), angle: angle() },
-      ];
+  }
+  return d;
+}
+
+// n spawn cells, spread out: each at least `minDist` maze steps from the others
+function pickSpawns(cells, n, rand) {
+  const { COLS, ROWS, CELL } = C;
+  for (let minDist = 7; minDist >= 1; minDist--) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const chosen = [];
+      const dists = [];
+      for (let tries = 0; tries < 400 && chosen.length < n; tries++) {
+        const r = Math.floor(rand() * ROWS);
+        const c = Math.floor(rand() * COLS);
+        if (dists.every((d) => d[r][c] >= minDist)) {
+          chosen.push([r, c]);
+          dists.push(mazeDistances(cells, r, c));
+        }
+      }
+      if (chosen.length === n) {
+        const headings = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+        return chosen.map(([r, c]) => ({
+          x: (c + 0.5) * CELL,
+          y: (r + 0.5) * CELL,
+          angle: headings[Math.floor(rand() * 4)],
+        }));
+      }
     }
   }
+  throw new Error(`could not place ${n} tanks`);
 }
 
 // ---------- match ----------
 
-// Build the arena for a seed. `swap` exchanges spawn points so both bots
-// get to play each side of the same maze.
-export function setupArena(seed, swap = false) {
+// Build the arena for a seed with n spawn points.
+export function setupArena(seed, n = 2) {
   const rand = rng(seed);
   const cells = makeMaze(rand);
   const walls = wallRects(cells);
-  const spawns = pickSpawns(cells, rand);
-  if (swap) spawns.reverse();
+  const spawns = pickSpawns(cells, n, rand);
   return { cells, walls, spawns };
 }
 
@@ -230,29 +238,26 @@ export function mazeInfo(arena) {
 }
 
 /**
- * Run one round between two controllers.
- * controllers[i].act(obs) -> { move, turn, fire } (may throw; treated as idle)
- * Returns { winner: 0 | 1 | null, reason, ticks, frames, events, stats }.
- * frames are recorded every `recordEvery` ticks for replays.
+ * Run one free-for-all round. controllers[i].act(obs) -> { move, turn, fire }
+ * (may throw; treated as idle). The round ends when at most one tank is left
+ * or time runs out.
+ * Returns { ticks, reason, frames, events, tanks: [{ diedAt, place, kills, killedBy, selfKill, shots, errors }] }.
+ * place: 1 = sole survivor; survivors at the time limit share place 1;
+ * tanks that die on the same tick share a place.
+ * frames are recorded every `recordEvery` ticks (and on every death tick):
+ * [tick, (x*10, y*10, angle*1000, alive) per tank, shellCount, (id, owner, x*10, y*10) per shell]
  */
 export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
   const { walls } = arena;
-  const tanks = arena.spawns.map((s, i) => ({
-    id: i,
-    x: s.x,
-    y: s.y,
-    angle: s.angle,
-    cooldown: 0,
-    alive: true,
-  }));
+  const n = controllers.length;
+  const tanks = arena.spawns.slice(0, n).map((s, i) => ({ id: i, x: s.x, y: s.y, angle: s.angle, cooldown: 0, alive: true }));
+  const out = tanks.map(() => ({ diedAt: null, place: null, kills: 0, killedBy: null, selfKill: false, shots: 0, errors: 0 }));
   let shells = [];
   let nextShellId = 1;
   const frames = [];
   const events = [];
-  const stats = tanks.map(() => ({ shots: 0, bounces: 0, errors: 0, selfHit: false }));
-  let winner = null;
-  let reason = 'timeout';
   let tick = 0;
+  let reason = 'timeout';
 
   const record = () => {
     const f = [tick];
@@ -261,47 +266,46 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
     for (const s of shells) f.push(s.id, s.owner, Math.round(s.x * 10), Math.round(s.y * 10));
     frames.push(f);
   };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
 
   record();
   for (tick = 1; tick <= C.MAX_TICKS; tick++) {
-    // 1. ask both controllers for actions (simultaneous moves)
+    const alive = tanks.filter((t) => t.alive);
+    // 1. ask every living controller for an action (simultaneous moves)
     const actions = tanks.map((t, i) => {
-      const enemy = tanks[1 - i];
+      if (!t.alive) return null;
+      const enemies = alive.filter((e) => e !== t).map((e) => ({ id: e.id, x: e.x, y: e.y, angle: e.angle }));
+      let nearest = null;
+      let best = Infinity;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - t.x, e.y - t.y);
+        if (d < best) {
+          best = d;
+          nearest = e;
+        }
+      }
       const obs = {
         tick,
         ticksLeft: C.MAX_TICKS - tick,
-        self: {
-          x: t.x,
-          y: t.y,
-          angle: t.angle,
-          cooldown: t.cooldown,
-          shellsLive: shells.filter((s) => s.owner === i).length,
-        },
-        enemy: { x: enemy.x, y: enemy.y, angle: enemy.angle },
-        shells: shells.map((s) => ({
-          x: s.x,
-          y: s.y,
-          vx: s.vx,
-          vy: s.vy,
-          mine: s.owner === i,
-          age: s.age,
-          ttl: C.SHELL_LIFE - s.age,
-        })),
+        self: { id: i, x: t.x, y: t.y, angle: t.angle, cooldown: t.cooldown, shellsLive: shells.filter((s) => s.owner === i).length },
+        enemies,
+        enemy: nearest ? { ...nearest } : null,
+        shells: shells.map((s) => ({ x: s.x, y: s.y, vx: s.vx, vy: s.vy, owner: s.owner, mine: s.owner === i, age: s.age, ttl: C.SHELL_LIFE - s.age })),
       };
       let a;
       try {
         a = controllers[i].act(obs) || {};
       } catch (err) {
-        stats[i].errors++;
-        if (stats[i].errors <= 3) events.push({ tick, type: 'error', tank: i, message: String(err && err.message ? err.message : err).slice(0, 200) });
+        out[i].errors++;
+        if (out[i].errors <= 3) events.push({ tick, type: 'error', tank: i, message: String(err && err.message ? err.message : err).slice(0, 200) });
         a = {};
       }
-      const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
       return { move: num(a.move), turn: num(a.turn), fire: a.fire === true };
     });
 
     // 2. move tanks
     tanks.forEach((t, i) => {
+      if (!t.alive) return;
       const a = actions[i];
       t.angle += a.turn * C.TURN_RATE;
       if (t.angle > Math.PI) t.angle -= 2 * Math.PI;
@@ -314,26 +318,32 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
       if (t.cooldown > 0) t.cooldown--;
     });
     // tanks push each other apart
-    {
-      const [a, b] = tanks;
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const d = Math.hypot(dx, dy);
-      const min = C.TANK_R * 2;
-      if (d < min && d > 1e-6) {
-        const push = (min - d) / 2;
-        const pa = { x: a.x - (dx / d) * push, y: a.y - (dy / d) * push };
-        const pb = { x: b.x + (dx / d) * push, y: b.y + (dy / d) * push };
-        resolveCircle(pa, C.TANK_R, walls);
-        resolveCircle(pb, C.TANK_R, walls);
-        Object.assign(a, pa);
-        Object.assign(b, pb);
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = tanks[i];
+        const b = tanks[j];
+        if (!a.alive || !b.alive) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const min = C.TANK_R * 2;
+        if (d < min && d > 1e-6) {
+          const push = (min - d) / 2;
+          const pa = { x: a.x - (dx / d) * push, y: a.y - (dy / d) * push };
+          const pb = { x: b.x + (dx / d) * push, y: b.y + (dy / d) * push };
+          resolveCircle(pa, C.TANK_R, walls);
+          resolveCircle(pb, C.TANK_R, walls);
+          a.x = pa.x;
+          a.y = pa.y;
+          b.x = pb.x;
+          b.y = pb.y;
+        }
       }
     }
 
     // 3. fire
     tanks.forEach((t, i) => {
-      if (!actions[i].fire || t.cooldown > 0) return;
+      if (!t.alive || !actions[i].fire || t.cooldown > 0) return;
       if (shells.filter((s) => s.owner === i).length >= C.MAX_SHELLS) return;
       const dx = Math.cos(t.angle);
       const dy = Math.sin(t.angle);
@@ -346,11 +356,11 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
       }
       shells.push({ id: nextShellId++, owner: i, x, y, vx: dx * C.SHELL_SPEED, vy: dy * C.SHELL_SPEED, age: 0 });
       t.cooldown = C.FIRE_COOLDOWN;
-      stats[i].shots++;
+      out[i].shots++;
     });
 
     // 4. move shells in two half-steps, bouncing per axis, and check hits
-    const dead = new Set();
+    const dead = [];
     const SUB = 2;
     for (let step = 0; step < SUB; step++) {
       for (const s of shells) {
@@ -359,25 +369,25 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
         if (hitsAnyWall(s.x, s.y, C.SHELL_R, walls)) {
           s.x -= s.vx / SUB;
           s.vx = -s.vx;
-          stats[s.owner].bounces++;
         }
         s.y += s.vy / SUB;
         if (hitsAnyWall(s.x, s.y, C.SHELL_R, walls)) {
           s.y -= s.vy / SUB;
           s.vy = -s.vy;
-          stats[s.owner].bounces++;
         }
         for (const t of tanks) {
-          if (!t.alive) continue;
+          if (!t.alive || dead.includes(t.id)) continue;
           if (t.id === s.owner && s.age < C.SELF_GRACE) continue;
           const dx = s.x - t.x;
           const dy = s.y - t.y;
           const r = C.TANK_R + C.SHELL_R;
           if (dx * dx + dy * dy < r * r) {
-            dead.add(t.id);
+            dead.push(t.id);
             s.gone = true;
+            out[t.id].killedBy = s.owner;
+            if (s.owner === t.id) out[t.id].selfKill = true;
+            else out[s.owner].kills++;
             events.push({ tick, type: 'hit', tank: t.id, by: s.owner, shell: s.id });
-            if (t.id === s.owner) stats[t.id].selfHit = true;
             break;
           }
         }
@@ -385,22 +395,22 @@ export function playRound(arena, controllers, { recordEvery = 2 } = {}) {
     }
     for (const s of shells) s.age++;
     shells = shells.filter((s) => !s.gone && s.age < C.SHELL_LIFE);
-    for (const id of dead) tanks[id].alive = false;
-
-    if (tick % recordEvery === 0 || dead.size) record();
-
-    if (dead.size) {
-      if (dead.size === 2) {
-        winner = null;
-        reason = 'both destroyed';
-      } else {
-        const loser = [...dead][0];
-        winner = 1 - loser;
-        const ev = events.findLast((e) => e.type === 'hit' && e.tank === loser);
-        reason = ev && ev.by === loser ? 'self-destruct' : 'shot';
+    if (dead.length) {
+      const remaining = tanks.filter((t) => t.alive && !dead.includes(t.id)).length;
+      for (const id of dead) {
+        tanks[id].alive = false;
+        out[id].diedAt = tick;
+        out[id].place = remaining + 1; // everyone dying this tick shares this place
       }
+    }
+
+    if (tick % recordEvery === 0 || dead.length) record();
+    const left = tanks.filter((t) => t.alive);
+    if (left.length <= 1) {
+      reason = left.length === 1 ? 'last tank standing' : 'no survivors';
       break;
     }
   }
-  return { winner, reason, ticks: Math.min(tick, C.MAX_TICKS), frames, events, stats };
+  for (const t of tanks) if (t.alive) out[t.id].place = 1;
+  return { ticks: Math.min(tick, C.MAX_TICKS), reason, frames, events, tanks: out };
 }

@@ -1,9 +1,9 @@
 {
   "id": "haiku-5.5-2",
   "model": "claude-haiku-5-5",
-  "name": "Sentry",
-  "strategy": "The bot holds position and only moves to dodge predicted shell passes, and it fires only at pre-verified shots that bounce off walls to reach the enemy's linearly predicted position without self-collision. It treats the turret as its main weapon and the body as a shield, rather than chasing or kiting.",
+  "name": "Turret Camper",
+  "strategy": "Plans a hiding cell far from enemies, out of their direct sight lines and preferably in a dead end, then camps there and turns to aim at any enemy with a clear line of sight, firing only when aligned. It never dodges shells and relies on stationary, line-of-sight ambushes.",
   "repaired": false,
   "problems": [],
-  "seconds": 90
+  "seconds": 264
 }
