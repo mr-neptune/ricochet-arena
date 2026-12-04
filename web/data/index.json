@@ -1,0 +1,2596 @@
+{
+ "generatedAt": "2026-12-04T20:10:08.195Z",
+ "seed": 2026,
+ "constants": {
+  "COLS": 9,
+  "ROWS": 6,
+  "CELL": 64,
+  "WALL": 4,
+  "TANK_R": 11,
+  "TANK_SPEED": 1.6,
+  "TANK_REVERSE": 1,
+  "TURN_RATE": 0.065,
+  "SHELL_R": 2.5,
+  "SHELL_SPEED": 3.2,
+  "SHELL_LIFE": 540,
+  "MAX_SHELLS": 5,
+  "FIRE_COOLDOWN": 12,
+  "SELF_GRACE": 6,
+  "MAX_TICKS": 3600,
+  "TICKS_PER_SECOND": 60
+ },
+ "bots": [
+  {
+   "id": "haiku-5.5-1",
+   "model": "claude-haiku-5-5",
+   "name": "Ricochet Lite",
+   "strategy": "Scans 72 headings with a cheap bounce simulation and fires only at verified hits that avoid self-collision, using a refined fine search near the best angle. Movement evaluates a short lookahead against incoming shells and keeps a preferred distance from the enemy.",
+   "repaired": true,
+   "seconds": 1570
+  },
+  {
+   "id": "haiku-5.5-2",
+   "model": "claude-haiku-5-5",
+   "name": "Sentry",
+   "strategy": "The bot holds position and only moves to dodge predicted shell passes, and it fires only at pre-verified shots that bounce off walls to reach the enemy's linearly predicted position without self-collision. It treats the turret as its main weapon and the body as a shield, rather than chasing or kiting.",
+   "repaired": false,
+   "seconds": 90
+  },
+  {
+   "id": "haiku-5.5-3",
+   "model": "claude-haiku-5-5",
+   "name": "Spin Barrage",
+   "strategy": "The tank orbits in place while constantly sweeping its turret, firing a steady barrage of self-safe bounce shots to deny the arena instead of aiming at the enemy. It sidesteps only when an enemy shell is predicted to pass close.",
+   "repaired": false,
+   "seconds": 42
+  },
+  {
+   "id": "opus-5.5-1",
+   "model": "claude-opus-5-5",
+   "name": "Ricochet Oracle",
+   "strategy": "Simulates every live shell's exact ricochet path and picks the safest move/turn using a two-phase lookahead. It scans 144 firing angles for bank shots that hit the enemy without coming back at itself, fires only on a predicted hit, and otherwise chases the enemy through the maze by BFS.",
+   "repaired": false,
+   "seconds": 854
+  },
+  {
+   "id": "opus-5.5-2",
+   "model": "claude-opus-5-5",
+   "name": "Mirror Kiter",
+   "strategy": "Each tick it scores 90 two-phase move sequences against the predicted path of every shell, including a hypothetical shot from the enemy's barrel, so dodging always comes first. It aims shots with lead prediction at the enemy's estimated velocity, uses BFS to close in until it has a clear line of sight, then holds a standoff distance and backs off when the enemy gets close.",
+   "repaired": false,
+   "seconds": 727
+  },
+  {
+   "id": "opus-5.5-3",
+   "model": "claude-opus-5-5",
+   "name": "Corner Sentinel",
+   "strategy": "It plays a positional game instead of chasing. It picks a covered cell about three maze steps from the enemy by BFS, scans ricochet angles every few ticks for shots that hit the enemy (assumed either still or moving in a straight line), and fires only when the shot cannot come back at itself first. Every tick it checks 24 move/turn plans against the exact paths of all live shells and a possible enemy shot so dodging comes first, and it moves closer to the enemy as the clock runs down to avoid draws.",
+   "repaired": false,
+   "seconds": 121
+  },
+  {
+   "id": "sonnet-5.5-1",
+   "model": "claude-sonnet-5-5",
+   "name": "Bank Shot",
+   "strategy": "Simulates incoming shells to pick moves it can survive, searches for direct and ricochet shots over several ticks, and fires when a shot covers enough of the enemy's likely escape paths. Precomputed wall grids and strict work and time budgets keep each tick cheap.",
+   "repaired": true,
+   "seconds": 1428
+  },
+  {
+   "id": "sonnet-5.5-2",
+   "model": "claude-sonnet-5-5",
+   "name": "Point Blank",
+   "strategy": "A relentless hunter that paths through the maze to close range, then fires only when the shell, combined with those already in flight, cuts off most of the enemy's physical escape routes. It dodges with two-stage movement lookahead and steers clear of the enemy's barrel line.",
+   "repaired": false,
+   "seconds": 163
+  },
+  {
+   "id": "sonnet-5.5-3",
+   "model": "claude-sonnet-5-5",
+   "name": "Siege Engine",
+   "strategy": "A mid-range area-denial bot that holds roomy positions and lays long-lived ricochet crossfire into the enemy's neighbourhood, taking direct bank shots when they appear. Every move and shot is vetted by a depth-first survival search that must find an escape route through all predicted shell paths.",
+   "repaired": false,
+   "seconds": 75
+  }
+ ],
+ "games": [
+  {
+   "id": 1,
+   "seed": 2026000,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 328,
+   "shots": [
+    2,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 2,
+   "seed": 2026000,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "shot",
+   "ticks": 246,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 3,
+   "seed": 2026001,
+   "swap": false,
+   "bots": [
+    "sonnet-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 1470,
+   "shots": [
+    15,
+    15
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 4,
+   "seed": 2026001,
+   "swap": true,
+   "bots": [
+    "sonnet-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 1381,
+   "shots": [
+    12,
+    13
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 5,
+   "seed": 2026002,
+   "swap": false,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 459,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 6,
+   "seed": 2026002,
+   "swap": true,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 845,
+   "shots": [
+    8,
+    10
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 7,
+   "seed": 2026003,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": null,
+   "reason": "timeout",
+   "ticks": 3600,
+   "shots": [
+    35,
+    25
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 8,
+   "seed": 2026003,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 2056,
+   "shots": [
+    20,
+    17
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 9,
+   "seed": 2026004,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 843,
+   "shots": [
+    9,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 10,
+   "seed": 2026004,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": null,
+   "reason": "timeout",
+   "ticks": 3600,
+   "shots": [
+    15,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 11,
+   "seed": 2026005,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 228,
+   "shots": [
+    2,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 12,
+   "seed": 2026005,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 199,
+   "shots": [
+    3,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 13,
+   "seed": 2026006,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 231,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 14,
+   "seed": 2026006,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 229,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 15,
+   "seed": 2026007,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 503,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 16,
+   "seed": 2026007,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 853,
+   "shots": [
+    10,
+    6
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 17,
+   "seed": 2026008,
+   "swap": false,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 749,
+   "shots": [
+    10,
+    6
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 18,
+   "seed": 2026008,
+   "swap": true,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 278,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 19,
+   "seed": 2026009,
+   "swap": false,
+   "bots": [
+    "sonnet-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 450,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 20,
+   "seed": 2026009,
+   "swap": true,
+   "bots": [
+    "sonnet-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 247,
+   "shots": [
+    5,
+    1
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 21,
+   "seed": 2026010,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 130,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 22,
+   "seed": 2026010,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 204,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 23,
+   "seed": 2026011,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 508,
+   "shots": [
+    5,
+    1
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 24,
+   "seed": 2026011,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 967,
+   "shots": [
+    10,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 25,
+   "seed": 2026012,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "shot",
+   "ticks": 508,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 26,
+   "seed": 2026012,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 366,
+   "shots": [
+    2,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 27,
+   "seed": 2026013,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 69,
+   "shots": [
+    4,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 28,
+   "seed": 2026013,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 298,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 29,
+   "seed": 2026014,
+   "swap": false,
+   "bots": [
+    "opus-5.5-3",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 312,
+   "shots": [
+    2,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 30,
+   "seed": 2026014,
+   "swap": true,
+   "bots": [
+    "opus-5.5-3",
+    "sonnet-5.5-2"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 1559,
+   "shots": [
+    10,
+    15
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 31,
+   "seed": 2026015,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 695,
+   "shots": [
+    8,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 32,
+   "seed": 2026015,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 1517,
+   "shots": [
+    15,
+    15
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 33,
+   "seed": 2026016,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "haiku-5.5-2"
+   ],
+   "winner": "haiku-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 537,
+   "shots": [
+    1,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 34,
+   "seed": 2026016,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "haiku-5.5-2"
+   ],
+   "winner": "haiku-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 428,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 35,
+   "seed": 2026017,
+   "swap": false,
+   "bots": [
+    "sonnet-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 213,
+   "shots": [
+    0,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 36,
+   "seed": 2026017,
+   "swap": true,
+   "bots": [
+    "sonnet-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 892,
+   "shots": [
+    4,
+    10
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 37,
+   "seed": 2026018,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 207,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 38,
+   "seed": 2026018,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 96,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 39,
+   "seed": 2026019,
+   "swap": false,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-1"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 114,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 40,
+   "seed": 2026019,
+   "swap": true,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-1"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 128,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 41,
+   "seed": 2026020,
+   "swap": false,
+   "bots": [
+    "opus-5.5-3",
+    "sonnet-5.5-1"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 1541,
+   "shots": [
+    15,
+    11
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 42,
+   "seed": 2026020,
+   "swap": true,
+   "bots": [
+    "opus-5.5-3",
+    "sonnet-5.5-1"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 709,
+   "shots": [
+    2,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 43,
+   "seed": 2026021,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 139,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 44,
+   "seed": 2026021,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 135,
+   "shots": [
+    3,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 45,
+   "seed": 2026022,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "opus-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 418,
+   "shots": [
+    2,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 46,
+   "seed": 2026022,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "opus-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 497,
+   "shots": [
+    3,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 47,
+   "seed": 2026023,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 884,
+   "shots": [
+    10,
+    10
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 48,
+   "seed": 2026023,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 869,
+   "shots": [
+    8,
+    10
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 49,
+   "seed": 2026024,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "opus-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 181,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 50,
+   "seed": 2026024,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "opus-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 246,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 51,
+   "seed": 2026025,
+   "swap": false,
+   "bots": [
+    "opus-5.5-2",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 3308,
+   "shots": [
+    31,
+    27
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 52,
+   "seed": 2026025,
+   "swap": true,
+   "bots": [
+    "opus-5.5-2",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 630,
+   "shots": [
+    9,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 53,
+   "seed": 2026026,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "haiku-5.5-3"
+   ],
+   "winner": "haiku-5.5-1",
+   "reason": "shot",
+   "ticks": 127,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 54,
+   "seed": 2026026,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "haiku-5.5-3"
+   ],
+   "winner": "haiku-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 117,
+   "shots": [
+    4,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 55,
+   "seed": 2026027,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "haiku-5.5-3"
+   ],
+   "winner": "haiku-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 366,
+   "shots": [
+    0,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 56,
+   "seed": 2026027,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "haiku-5.5-3"
+   ],
+   "winner": "haiku-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 276,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 57,
+   "seed": 2026028,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 656,
+   "shots": [
+    8,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 58,
+   "seed": 2026028,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-1"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 167,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 59,
+   "seed": 2026029,
+   "swap": false,
+   "bots": [
+    "opus-5.5-3",
+    "sonnet-5.5-3"
+   ],
+   "winner": null,
+   "reason": "timeout",
+   "ticks": 3600,
+   "shots": [
+    18,
+    25
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 60,
+   "seed": 2026029,
+   "swap": true,
+   "bots": [
+    "opus-5.5-3",
+    "sonnet-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 2900,
+   "shots": [
+    17,
+    20
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 61,
+   "seed": 2026030,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 219,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 62,
+   "seed": 2026030,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 200,
+   "shots": [
+    3,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 63,
+   "seed": 2026031,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 642,
+   "shots": [
+    6,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 64,
+   "seed": 2026031,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 420,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 65,
+   "seed": 2026032,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 331,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 66,
+   "seed": 2026032,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 369,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 67,
+   "seed": 2026033,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 1741,
+   "shots": [
+    17,
+    12
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 68,
+   "seed": 2026033,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 2837,
+   "shots": [
+    27,
+    16
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 69,
+   "seed": 2026034,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 155,
+   "shots": [
+    2,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 70,
+   "seed": 2026034,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 185,
+   "shots": [
+    4,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 71,
+   "seed": 2026035,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 96,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 72,
+   "seed": 2026035,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "opus-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 220,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 73,
+   "seed": 2026036,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-1"
+   ],
+   "winner": "haiku-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 261,
+   "shots": [
+    5,
+    1
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 74,
+   "seed": 2026036,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "shot",
+   "ticks": 320,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 75,
+   "seed": 2026037,
+   "swap": false,
+   "bots": [
+    "sonnet-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 1250,
+   "shots": [
+    10,
+    15
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 76,
+   "seed": 2026037,
+   "swap": true,
+   "bots": [
+    "sonnet-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 2095,
+   "shots": [
+    19,
+    20
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 77,
+   "seed": 2026038,
+   "swap": false,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 2925,
+   "shots": [
+    25,
+    25
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 78,
+   "seed": 2026038,
+   "swap": true,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 2955,
+   "shots": [
+    26,
+    21
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 79,
+   "seed": 2026039,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "shot",
+   "ticks": 205,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 80,
+   "seed": 2026039,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "opus-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 2450,
+   "shots": [
+    25,
+    15
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 81,
+   "seed": 2026040,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "self-destruct",
+   "ticks": 964,
+   "shots": [
+    10,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 82,
+   "seed": 2026040,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 1555,
+   "shots": [
+    15,
+    9
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 83,
+   "seed": 2026041,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": "sonnet-5.5-3",
+   "reason": "shot",
+   "ticks": 956,
+   "shots": [
+    10,
+    7
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 84,
+   "seed": 2026041,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-1",
+    "sonnet-5.5-3"
+   ],
+   "winner": null,
+   "reason": "timeout",
+   "ticks": 3600,
+   "shots": [
+    4,
+    4
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 85,
+   "seed": 2026042,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 271,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 86,
+   "seed": 2026042,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 239,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 87,
+   "seed": 2026043,
+   "swap": false,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 269,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 88,
+   "seed": 2026043,
+   "swap": true,
+   "bots": [
+    "opus-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 313,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 89,
+   "seed": 2026044,
+   "swap": false,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "shot",
+   "ticks": 646,
+   "shots": [
+    8,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 90,
+   "seed": 2026044,
+   "swap": true,
+   "bots": [
+    "opus-5.5-2",
+    "sonnet-5.5-2"
+   ],
+   "winner": "opus-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 504,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 91,
+   "seed": 2026045,
+   "swap": false,
+   "bots": [
+    "sonnet-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 406,
+   "shots": [
+    4,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 92,
+   "seed": 2026045,
+   "swap": true,
+   "bots": [
+    "sonnet-5.5-1",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "shot",
+   "ticks": 288,
+   "shots": [
+    2,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 93,
+   "seed": 2026046,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 210,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 94,
+   "seed": 2026046,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-2"
+   ],
+   "winner": "sonnet-5.5-2",
+   "reason": "self-destruct",
+   "ticks": 81,
+   "shots": [
+    5,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 95,
+   "seed": 2026047,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 294,
+   "shots": [
+    5,
+    5
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 96,
+   "seed": 2026047,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "opus-5.5-3"
+   ],
+   "winner": "opus-5.5-3",
+   "reason": "shot",
+   "ticks": 306,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 97,
+   "seed": 2026048,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "shot",
+   "ticks": 203,
+   "shots": [
+    5,
+    2
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 98,
+   "seed": 2026048,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-2",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "shot",
+   "ticks": 196,
+   "shots": [
+    5,
+    1
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 99,
+   "seed": 2026049,
+   "swap": false,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "self-destruct",
+   "ticks": 22,
+   "shots": [
+    2,
+    0
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  },
+  {
+   "id": 100,
+   "seed": 2026049,
+   "swap": true,
+   "bots": [
+    "haiku-5.5-3",
+    "sonnet-5.5-1"
+   ],
+   "winner": "sonnet-5.5-1",
+   "reason": "shot",
+   "ticks": 192,
+   "shots": [
+    5,
+    3
+   ],
+   "errors": [
+    0,
+    0
+   ]
+  }
+ ],
+ "standings": [
+  {
+   "id": "sonnet-5.5-2",
+   "played": 28,
+   "wins": 24,
+   "draws": 0,
+   "losses": 4,
+   "kills": 20,
+   "selfDestructs": 2,
+   "score": 0.857
+  },
+  {
+   "id": "opus-5.5-3",
+   "played": 18,
+   "wins": 14,
+   "draws": 1,
+   "losses": 3,
+   "kills": 8,
+   "selfDestructs": 0,
+   "score": 0.806
+  },
+  {
+   "id": "opus-5.5-2",
+   "played": 20,
+   "wins": 16,
+   "draws": 0,
+   "losses": 4,
+   "kills": 13,
+   "selfDestructs": 0,
+   "score": 0.8
+  },
+  {
+   "id": "sonnet-5.5-3",
+   "played": 26,
+   "wins": 13,
+   "draws": 4,
+   "losses": 9,
+   "kills": 9,
+   "selfDestructs": 3,
+   "score": 0.577
+  },
+  {
+   "id": "opus-5.5-1",
+   "played": 20,
+   "wins": 11,
+   "draws": 1,
+   "losses": 8,
+   "kills": 7,
+   "selfDestructs": 1,
+   "score": 0.575
+  },
+  {
+   "id": "sonnet-5.5-1",
+   "played": 24,
+   "wins": 11,
+   "draws": 0,
+   "losses": 13,
+   "kills": 6,
+   "selfDestructs": 2,
+   "score": 0.458
+  },
+  {
+   "id": "haiku-5.5-1",
+   "played": 20,
+   "wins": 3,
+   "draws": 1,
+   "losses": 16,
+   "kills": 1,
+   "selfDestructs": 4,
+   "score": 0.175
+  },
+  {
+   "id": "haiku-5.5-2",
+   "played": 24,
+   "wins": 3,
+   "draws": 1,
+   "losses": 20,
+   "kills": 0,
+   "selfDestructs": 4,
+   "score": 0.146
+  },
+  {
+   "id": "haiku-5.5-3",
+   "played": 20,
+   "wins": 1,
+   "draws": 0,
+   "losses": 19,
+   "kills": 0,
+   "selfDestructs": 16,
+   "score": 0.05
+  }
+ ],
+ "models": [
+  {
+   "model": "claude-opus-5-5",
+   "played": 46,
+   "wins": 35,
+   "draws": 2,
+   "losses": 9,
+   "score": 0.783
+  },
+  {
+   "model": "claude-sonnet-5-5",
+   "played": 58,
+   "wins": 38,
+   "draws": 4,
+   "losses": 16,
+   "score": 0.69
+  },
+  {
+   "model": "claude-haiku-5-5",
+   "played": 52,
+   "wins": 1,
+   "draws": 2,
+   "losses": 49,
+   "score": 0.038
+  }
+ ],
+ "headToHead": {
+  "haiku-5.5-1": {
+   "sonnet-5.5-1": {
+    "w": 1,
+    "d": 0,
+    "l": 3
+   },
+   "sonnet-5.5-3": {
+    "w": 0,
+    "d": 1,
+    "l": 3
+   },
+   "haiku-5.5-2": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "opus-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-1": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "haiku-5.5-3": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "sonnet-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   }
+  },
+  "sonnet-5.5-1": {
+   "haiku-5.5-1": {
+    "w": 3,
+    "d": 0,
+    "l": 1
+   },
+   "sonnet-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "haiku-5.5-2": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-3": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "sonnet-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-1": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   }
+  },
+  "sonnet-5.5-2": {
+   "sonnet-5.5-3": {
+    "w": 3,
+    "d": 0,
+    "l": 1
+   },
+   "haiku-5.5-2": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-1": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-2": {
+    "w": 2,
+    "d": 0,
+    "l": 2
+   },
+   "sonnet-5.5-1": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-3": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-3": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "haiku-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   }
+  },
+  "sonnet-5.5-3": {
+   "sonnet-5.5-2": {
+    "w": 1,
+    "d": 0,
+    "l": 3
+   },
+   "opus-5.5-2": {
+    "w": 1,
+    "d": 0,
+    "l": 3
+   },
+   "opus-5.5-1": {
+    "w": 1,
+    "d": 1,
+    "l": 2
+   },
+   "haiku-5.5-2": {
+    "w": 3,
+    "d": 1,
+    "l": 0
+   },
+   "haiku-5.5-1": {
+    "w": 3,
+    "d": 1,
+    "l": 0
+   },
+   "sonnet-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-3": {
+    "w": 0,
+    "d": 1,
+    "l": 1
+   },
+   "haiku-5.5-3": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   }
+  },
+  "opus-5.5-2": {
+   "sonnet-5.5-3": {
+    "w": 3,
+    "d": 0,
+    "l": 1
+   },
+   "sonnet-5.5-2": {
+    "w": 2,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-1": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "sonnet-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-3": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-2": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-3": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   }
+  },
+  "opus-5.5-1": {
+   "sonnet-5.5-3": {
+    "w": 2,
+    "d": 1,
+    "l": 1
+   },
+   "sonnet-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "opus-5.5-2": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "haiku-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-2": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "haiku-5.5-3": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "sonnet-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   }
+  },
+  "haiku-5.5-2": {
+   "sonnet-5.5-3": {
+    "w": 0,
+    "d": 1,
+    "l": 3
+   },
+   "sonnet-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "opus-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "sonnet-5.5-1": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "haiku-5.5-1": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "opus-5.5-1": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "haiku-5.5-3": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   }
+  },
+  "haiku-5.5-3": {
+   "sonnet-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "sonnet-5.5-1": {
+    "w": 0,
+    "d": 0,
+    "l": 4
+   },
+   "opus-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-1": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "haiku-5.5-1": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "haiku-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "sonnet-5.5-3": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "opus-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   }
+  },
+  "opus-5.5-3": {
+   "haiku-5.5-2": {
+    "w": 4,
+    "d": 0,
+    "l": 0
+   },
+   "sonnet-5.5-2": {
+    "w": 1,
+    "d": 0,
+    "l": 1
+   },
+   "haiku-5.5-3": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "sonnet-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-2": {
+    "w": 0,
+    "d": 0,
+    "l": 2
+   },
+   "sonnet-5.5-3": {
+    "w": 1,
+    "d": 1,
+    "l": 0
+   },
+   "haiku-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   },
+   "opus-5.5-1": {
+    "w": 2,
+    "d": 0,
+    "l": 0
+   }
+  }
+ }
+}

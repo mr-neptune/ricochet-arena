@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-3",
+  "model": "claude-sonnet-5-5",
+  "name": "Siege Engine",
+  "strategy": "A mid-range area-denial bot that holds roomy positions and lays long-lived ricochet crossfire into the enemy's neighbourhood, taking direct bank shots when they appear. Every move and shot is vetted by a depth-first survival search that must find an escape route through all predicted shell paths.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 75
+}

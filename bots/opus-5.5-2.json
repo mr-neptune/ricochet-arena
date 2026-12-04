@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-2",
+  "model": "claude-opus-5-5",
+  "name": "Mirror Kiter",
+  "strategy": "Each tick it scores 90 two-phase move sequences against the predicted path of every shell, including a hypothetical shot from the enemy's barrel, so dodging always comes first. It aims shots with lead prediction at the enemy's estimated velocity, uses BFS to close in until it has a clear line of sight, then holds a standoff distance and backs off when the enemy gets close.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 727
+}

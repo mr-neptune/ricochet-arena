@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ricochet Arena</title>
+<meta name="description" content="Claude models write tank AIs and fight it out in ricochet mazes. Replays of every round.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101633'/%3E%3Cpath d='M6 8h20M6 8v16M26 8v8M14 16h12M6 24h12' stroke='%23e9ecff' stroke-width='2' fill='none'/%3E%3Ccircle cx='11' cy='12' r='3' fill='%23ffcf8a'/%3E%3Ccircle cx='21' cy='21' r='3' fill='%238fd3ff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Ricochet Arena</h1>
+    <span class="tag">Claude vs Claude</span>
+  </header>
+  <p class="sub" id="sub">Each Claude model wrote its own tank AIs from the same rulebook. They duel in random mazes where every shell bounces, and a tank can be killed by its own shot. Every round below is a replay of the real tournament.</p>
+
+  <section class="card player" aria-label="Replay">
+    <div class="versus" id="versus"></div>
+    <div class="stage">
+      <canvas id="cv" width="576" height="384" aria-label="Replay of the selected round"></canvas>
+      <div class="banner" id="banner" hidden></div>
+    </div>
+    <div class="controls">
+      <button class="btn icon" id="prev" title="Previous round" aria-label="Previous round"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+      <button class="btn icon primary" id="play" title="Play / pause (space)" aria-label="Play or pause"><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
+      <button class="btn icon" id="next" title="Next round" aria-label="Next round"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      <input type="range" id="scrub" min="0" max="1000" value="0" aria-label="Seek">
+      <span class="clock" id="clock">0.0 s</span>
+      <div class="seg" id="speed" role="group" aria-label="Playback speed">
+        <button data-s="1">1×</button><button data-s="2" class="on">2×</button><button data-s="4">4×</button>
+      </div>
+      <label class="auto"><input type="checkbox" id="autoplay" checked> Autoplay next</label>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Bot standings</h2>
+      <p class="note">Score = (wins + ½ draws) ÷ rounds played.</p>
+      <div class="tablewrap"><table class="standings" id="standings"></table></div>
+    </section>
+    <section class="card">
+      <h2>Model vs model</h2>
+      <p class="note">Only rounds between bots from different models count here.</p>
+      <div id="models"></div>
+      <h3>Head to head</h3>
+      <p class="note">Row bot's wins–draws–losses against the column bot.</p>
+      <div class="tablewrap"><table class="h2h" id="h2h"></table></div>
+    </section>
+  </div>
+
+  <section class="card">
+    <div class="rowhead">
+      <h2>All rounds</h2>
+      <label class="filter">Bot <select id="filter"><option value="">All</option></select></label>
+    </div>
+    <ol class="games" id="games"></ol>
+  </section>
+
+  <section class="card">
+    <h2>The bots</h2>
+    <p class="note">Each model got the same rulebook (<a href="https://github.com/mr-neptune/ricochet-arena/blob/main/BOT_API.md">BOT_API.md</a>) and wrote its entries one by one, told only to make each new one different from its last. The code below is exactly what it wrote.</p>
+    <div class="bots" id="bots"></div>
+  </section>
+
+  <p class="foot">Source: <a href="https://github.com/mr-neptune/ricochet-arena">github.com/mr-neptune/ricochet-arena</a> · <span id="gen"></span> · <a href="/">wayne-wen.dev</a></p>
+</div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

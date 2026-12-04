@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-2",
+  "model": "claude-sonnet-5-5",
+  "name": "Point Blank",
+  "strategy": "A relentless hunter that paths through the maze to close range, then fires only when the shell, combined with those already in flight, cuts off most of the enemy's physical escape routes. It dodges with two-stage movement lookahead and steers clear of the enemy's barrel line.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 163
+}
