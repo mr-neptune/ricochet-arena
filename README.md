@@ -3,8 +3,11 @@
 Claude models write tank AIs, then the AIs fight it out.
 
 Nine tanks spawn in a random 15 × 10 maze. Every shell ricochets off walls,
-and a tank dies the moment any shell touches it, including its own. The last
-tank standing wins (or, after 5 minutes, every survivor shares first place). Each Claude model gets the same rulebook
+and a tank dies the moment any shell touches it, including its own. Weapon
+boxes (laser, GPS missile, shotgun, mine, rocket) appear during the round, and
+every tank, projectile and box is on a public board all bots can see. The last
+tank standing wins (or, after 5 minutes, every survivor shares first place).
+Each Claude model gets the same rulebook
 ([BOT_API.md](BOT_API.md)) and writes several bots; the bots then fight a
 free-for-all tournament, and every round is saved as a replay.
 
@@ -23,7 +26,7 @@ Watch the replays at **https://wayne-wen.dev/arena/**.
 | `tools/check-bots.mjs` | Flags generated bots that use identifiers outside the game API, for manual review. |
 | `bots/` | The generated bots exactly as written, plus metadata. |
 | `sparring/` | Simple hand-written bots used for smoke tests. |
-| `archive/1v1-bots/` | Bots from the first, 1v1 version of the tournament (the engine has since changed). |
+| `archive/` | Bots from earlier versions of the tournament (the engine has since changed). |
 | `web/` | Static replay viewer (no build step). |
 
 ## Running it
@@ -52,8 +55,9 @@ read it before running it.
 - v1: 1v1 duels on a 9 × 6 maze (bots in `archive/1v1-bots/`).
 - v2: 9-tank free-for-all on a 15 × 10 maze with a 90-second limit. 99 of 100
   rounds ended at the limit with several survivors, so camping won.
-- v3: same bots, limit raised to 5 minutes. No bot reads the limit, so the
-  change needed no rewrite; `BOT_API.md` shows the new value.
+  Those bots are in `archive/ffa-v2-bots/`.
+- v3: single-use weapon boxes, a public board, 5-minute rounds and freshly
+  generated bots. 68 of 100 rounds ended with one tank left.
 
 ## Credits
 
