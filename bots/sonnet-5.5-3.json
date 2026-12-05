@@ -1,9 +1,9 @@
 {
   "id": "sonnet-5.5-3",
   "model": "claude-sonnet-5-5",
-  "name": "Haven Sentry",
-  "strategy": "A territorial survivor that holds well-connected cells far from the crowd and shoots opponents who come into its firing lines, collecting only the boxes it can win. It dodges by simulating two-step manoeuvres, now using constant-time wall lookups, cached maths and a per-tick time budget to avoid timeouts.",
+  "name": "Ghost Warden",
+  "strategy": "A pure evader that stays out of enemy sightlines, crowds and dead ends, takes only quick or self-defence shots, and uses boxes mainly for denial and traps. To keep ticks cheap, it alternates dodge planning and aiming, prunes unreachable threats and skips manoeuvres that cannot beat the current best.",
   "repaired": true,
   "problems": [],
-  "seconds": 325
+  "seconds": 271
 }

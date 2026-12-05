@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-1",
+  "model": "claude-haiku-5-5",
+  "name": "Lookahead Hunter",
+  "strategy": "Each tick it simulates 26 candidate moves 24 ticks ahead against all live shells, pellets, rockets, missiles and mines, and picks the safest one that still aims at the enemy. It fires only when the shot is clear, aligned and safe, uses lasers and shotguns at close range and missiles or rockets at range, drops mines when chased, and navigates by maze BFS.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 403
+}

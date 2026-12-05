@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-2",
+  "model": "claude-sonnet-5-5",
+  "name": "Box Raider",
+  "strategy": "An aggressive hunter that races for weapon boxes, then stalks the most exposed target (frozen, unarmed or isolated) and presses in with led and banked shots. A short-horizon dodge planner overrides the attack only when something threatens it.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 204
+}

@@ -1,456 +1,502 @@
-// Bank Shot by claude-sonnet-5-5
-// A cautious survivor that simulates incoming projectiles to dodge, keeps its distance from the crowd, and grabs weapon boxes it can reach first. It fires bank shots and special weapons only when its simulation predicts a hit, and turns hunter in the endgame.
+// Slipstream by claude-sonnet-5-5
+// A survivor-hunter that simulates projectiles to dodge, drifts to low-danger cells and grabs boxes, and fires only bank shots or weapons that its simulation says will hit without endangering itself. Precomputed collision maps, threat pruning, reused buffers and staggered planning keep each tick cheap.
 function makeBot(info) {
-  const K = info.constants, M = info.maze, CS = M.cell, COLS = M.cols, ROWS = M.rows, N = COLS * ROWS;
-  const R = K.TANK_R, TR = K.TURN_RATE, H = 48, SPLIT = 12, PI = Math.PI, W = M.width, HT = M.height;
+  const C = info.constants, M = info.maze;
+  const COLS = M.cols, ROWS = M.rows, CS = M.cell, W = M.width, HT = M.height;
+  const TR = C.TANK_R, NC = COLS * ROWS, H = 40, SEG = 10;
+  const sin = Math.sin, cos = Math.cos, sqrt = Math.sqrt, abs = Math.abs, atan2 = Math.atan2;
+  const min = Math.min, max = Math.max, floor = Math.floor, ceil = Math.ceil, exp = Math.exp;
+  const F32 = Float32Array, U8 = Uint8Array;
+  const PI = Math.PI, TAU = PI * 2;
+  const norm = a => { while (a > PI) a -= TAU; while (a < -PI) a += TAU; return a; };
+  const hyp = (a, b) => sqrt(a * a + b * b);
+  const walls = M.walls.map(w => ({ x: w.x, y: w.y, w: w.w, h: w.h }));
 
-  // fine-grained wall buckets: most are empty, so collision checks are cheap
-  function makeBuckets(margin) {
-    const out = [];
-    for (let j = 0; j < 40; j++) for (let i = 0; i < 60; i++) {
-      const list = [];
-      for (const w of M.walls) {
-        if (w.x <= i * 16 + 16 + margin && w.x + w.w >= i * 16 - margin &&
-            w.y <= j * 16 + 16 + margin && w.y + w.h >= j * 16 - margin) list.push(w.x, w.y, w.x + w.w, w.y + w.h);
-      }
-      out.push(list);
-    }
-    return out;
-  }
-  const small = makeBuckets(5), big = makeBuckets(12);
-  const clampI = (v, hi) => v < 0 ? 0 : v > hi ? hi : v;
-  const bucket = (x, y) => clampI(y >> 4, 39) * 60 + clampI(x >> 4, 59);
-  const cellOf = (x, y) => clampI(Math.floor(y / CS), ROWS - 1) * COLS + clampI(Math.floor(x / CS), COLS - 1);
-  const cx = c => (c % COLS + 0.5) * CS, cy = c => (Math.floor(c / COLS) + 0.5) * CS;
-  function wallAt(x, y, r) {
-    if (x < r || y < r || x > W - r || y > HT - r) return true;
-    const b = (r > 5 ? big : small)[bucket(x, y)];
-    for (let i = 0; i < b.length; i += 4) {
-      const dx = x < b[i] ? b[i] - x : x > b[i + 2] ? x - b[i + 2] : 0;
-      const dy = y < b[i + 1] ? b[i + 1] - y : y > b[i + 3] ? y - b[i + 3] : 0;
-      if (r > 0 ? dx * dx + dy * dy < r * r : dx === 0 && dy === 0) return true;
-    }
-    return false;
-  }
-  function pushOut(p) {
-    const b = big[bucket(p.x, p.y)];
-    for (let i = 0; i < b.length; i += 4) {
-      const nx = p.x < b[i] ? b[i] : p.x > b[i + 2] ? b[i + 2] : p.x;
-      const ny = p.y < b[i + 1] ? b[i + 1] : p.y > b[i + 3] ? b[i + 3] : p.y;
-      const dx = p.x - nx, dy = p.y - ny, d2 = dx * dx + dy * dy;
-      if (d2 < R * R && d2 > 1e-9) {
-        const d = Math.sqrt(d2);
-        p.x = nx + dx / d * R; p.y = ny + dy / d * R;
+  // 1px collision maps, one per radius
+  function makeMap(r, pad) {
+    const g = new U8(W * HT);
+    for (const w of walls) {
+      const x0 = max(0, floor(w.x - r - 1)), x1 = min(W - 1, ceil(w.x + w.w + r + 1));
+      const y0 = max(0, floor(w.y - r - 1)), y1 = min(HT - 1, ceil(w.y + w.h + r + 1));
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const dx = max(0, w.x - (x + 0.5) - pad, x + 0.5 - w.x - w.w - pad);
+        const dy = max(0, w.y - (y + 0.5) - pad, y + 0.5 - w.y - w.h - pad);
+        if (dx * dx + dy * dy < r * r) g[y * W + x] = 1;
       }
     }
+    return g;
   }
-  function step(p, move, turn) {
-    p.a += turn * TR;
-    const s = move >= 0 ? move * K.TANK_SPEED : move * K.TANK_REVERSE;
-    p.x += Math.cos(p.a) * s; p.y += Math.sin(p.a) * s;
-    pushOut(p);
-  }
-  const wrap = a => a - 2 * PI * Math.round(a / (2 * PI));
-  const clampT = v => v > 1 ? 1 : v < -1 ? -1 : v;
-  const near2 = (ax, ay, bx, by, r) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by) < r * r;
+  const m15 = makeMap(C.PELLET_R, 0), m25 = makeMap(C.SHELL_R, 0), m4 = makeMap(C.MISSILE_R, 0),
+    m5 = makeMap(C.BURST_R, 0), mT = makeMap(TR, 0.5), mE = makeMap(TR - 2, 0);
+  const mapFor = r => r <= 1.6 ? m15 : r <= 3.2 ? m25 : r <= 4.2 ? m4 : m5;
+  const blk = (g, x, y) => x < 0 || y < 0 || x >= W || y >= HT || g[(y | 0) * W + (x | 0)] === 1;
 
+  const B = 32, BW = ceil(W / B) + 1, BH = ceil(HT / B) + 1;
+  const buckets = [];
+  for (let j = 0; j < BH; j++) for (let i = 0; i < BW; i++)
+    buckets.push(walls.filter(w => w.x <= (i + 1) * B + 14 && w.x + w.w >= i * B - 14 &&
+      w.y <= (j + 1) * B + 14 && w.y + w.h >= j * B - 14));
+  function step(p, mv, tn) {
+    p.a += tn * C.TURN_RATE;
+    const s = mv > 0 ? mv * C.TANK_SPEED : mv * C.TANK_REVERSE;
+    p.x += cos(p.a) * s; p.y += sin(p.a) * s;
+    if (!blk(mT, p.x, p.y)) return;
+    const l = buckets[max(0, min(BH - 1, (p.y / B) | 0)) * BW + max(0, min(BW - 1, (p.x / B) | 0))];
+    for (let k = 0; k < l.length; k++) {
+      const w = l[k];
+      const qx = p.x < w.x ? w.x : p.x > w.x + w.w ? w.x + w.w : p.x;
+      const qy = p.y < w.y ? w.y : p.y > w.y + w.h ? w.y + w.h : p.y;
+      const dx = p.x - qx, dy = p.y - qy, d2 = dx * dx + dy * dy;
+      if (d2 < TR * TR && d2 > 1e-9) {
+        const d = sqrt(d2);
+        p.x = qx + dx / d * TR; p.y = qy + dy / d * TR;
+      }
+    }
+  }
+  function bounce(q, g) {
+    let b = false;
+    const nx = q.x + q.vx / 2;
+    if (blk(g, nx, q.y)) { q.vx = -q.vx; b = true; } else q.x = nx;
+    const ny = q.y + q.vy / 2;
+    if (blk(g, q.x, ny)) { q.vy = -q.vy; b = true; } else q.y = ny;
+    return b;
+  }
+
+  const cellOf = (x, y) => max(0, min(ROWS - 1, (y / CS) | 0)) * COLS + max(0, min(COLS - 1, (x / CS) | 0));
+  const cx = c => (c % COLS) * CS + CS / 2;
+  const cy = c => ((c / COLS) | 0) * CS + CS / 2;
   const adj = [];
-  for (let i = 0; i < N; i++) {
-    const w = M.cells[Math.floor(i / COLS)][i % COLS], l = [];
-    if (!w.n && i >= COLS) l.push(i - COLS);
-    if (!w.s && i + COLS < N) l.push(i + COLS);
-    if (!w.w && i % COLS) l.push(i - 1);
-    if (!w.e && i % COLS < COLS - 1) l.push(i + 1);
+  for (let c = 0; c < NC; c++) {
+    const x = c % COLS, y = (c / COLS) | 0, m = M.cells[y][x], l = [];
+    if (!m.n && y > 0) l.push(c - COLS);
+    if (!m.s && y < ROWS - 1) l.push(c + COLS);
+    if (!m.w && x > 0) l.push(c - 1);
+    if (!m.e && x < COLS - 1) l.push(c + 1);
     adj.push(l);
   }
-  function bfs(src, blocked, prev) {
-    const d = new Array(N).fill(999), q = [src];
-    d[src] = 0;
-    for (let h = 0; h < q.length; h++) {
-      const u = q[h];
-      for (const v of adj[u]) {
-        if (d[v] < 999 || (blocked && blocked[v])) continue;
-        d[v] = d[u] + 1; if (prev) prev[v] = u; q.push(v);
+  const D = new Int16Array(NC * NC).fill(999);
+  for (let s = 0; s < NC; s++) {
+    const o = s * NC, q = [s];
+    D[o + s] = 0;
+    for (let h = 0; h < q.length; h++)
+      for (const n of adj[q[h]]) if (D[o + n] > D[o + q[h]] + 1) { D[o + n] = D[o + q[h]] + 1; q.push(n); }
+  }
+  const dist = (a, b) => D[a * NC + b];
+  function nextCell(from, to) {
+    for (const n of adj[from]) if (dist(n, to) < dist(from, to)) return n;
+    return from;
+  }
+  const losCache = new U8(NC * NC);
+  function los(a, b) {
+    let v = losCache[a * NC + b];
+    if (!v) {
+      const x = cx(a), y = cy(a), dx = cx(b) - x, dy = cy(b) - y, l = hyp(dx, dy);
+      v = l < 360 ? 1 : 2;
+      for (let s = 10; v === 1 && s < l; s += 10) if (blk(m25, x + dx * s / l, y + dy * s / l)) v = 2;
+      losCache[a * NC + b] = losCache[b * NC + a] = v;
+    }
+    return v === 1;
+  }
+  function missileStep(m, tx, ty) {
+    const c = cellOf(m.x, m.y), tc = cellOf(tx, ty);
+    let gx = tx, gy = ty;
+    if (c !== tc) { const n = nextCell(c, tc); gx = cx(n); gy = cy(n); }
+    const d = norm(atan2(gy - m.y, gx - m.x) - m.a);
+    m.a += max(-C.MISSILE_TURN, min(C.MISSILE_TURN, d));
+    for (let h = 0; h < 2; h++) {
+      m.x += cos(m.a) * C.MISSILE_SPEED / 2;
+      m.y += sin(m.a) * C.MISSILE_SPEED / 2;
+      if (blk(m4, m.x, m.y)) { m.dead = true; return; }
+    }
+  }
+
+  const prev = [];
+  let enemyMines = [], lastA = 4, goal = null, aim = null, mineSince = -1;
+  const pool = [], hard = [], soft = [];
+  let used = 0;
+  const path0 = new F32(H * 2), path = new F32(H * 2), bestPath = new F32(H * 2);
+  const used0 = new U8(128), usedF = new U8(128);
+  const EP = new F32(9 * 23 * 2);
+  const danger = new F32(NC), cost = new F32(NC), first = new Int16Array(NC), done = new U8(NC);
+  const acts = [];
+  for (const mv of [1, 0, -1]) for (const tn of [-1, 0, 1]) acts.push([mv, tn]);
+  const second = [0, 1, 2, 4, 6, 7, 8];
+
+  // add a projectile path, keeping it only if it could reach me
+  function track(list, x, y, vx, vy, r, type, from, ttl, bounces, wt, me) {
+    const sp = hyp(vx, vy), reach = TR + r + 10;
+    const far = (sp + C.TANK_SPEED) * H + reach;
+    if (abs(x - me.x) > far || abs(y - me.y) > far) return;
+    let o = pool[used];
+    if (!o) o = pool[used] = { pts: new F32(H * 4), n: 0, R: 0, from: 0, w: 1 };
+    const pts = o.pts, g = mapFor(r), q = { x, y, vx, vy };
+    let n = 0, bn = bounces, close = false;
+    const life = min(H, ttl);
+    for (let t = 0; t < life; t++) {
+      let end = false;
+      for (let h = 0; h < 2; h++) {
+        if (type === 2) { q.x += q.vx / 2; q.y += q.vy / 2; }
+        else if (bounce(q, g) && type === 1 && ++bn > C.LASER_BOUNCES) end = true;
+        pts[t * 4 + h * 2] = q.x; pts[t * 4 + h * 2 + 1] = q.y;
+      }
+      n++;
+      if (!close) {
+        const R = reach + C.TANK_SPEED * (t + 1), dx = q.x - me.x, dy = q.y - me.y;
+        if (dx * dx + dy * dy < R * R) close = true;
+      }
+      if (end) break;
+    }
+    if (!close) return;
+    o.n = n; o.R = TR + r; o.from = from; o.w = wt;
+    used++; list.push(o);
+  }
+
+  function predict(foes) {
+    for (let i = 0; i < foes.length; i++) {
+      const e = foes[i];
+      for (let k = 0; k < 23; k++) {
+        let x = e.x + e.vx * k, y = e.y + e.vy * k;
+        if (blk(mE, x, y)) { x = e.x + e.vx * k * 0.4; y = e.y + e.vy * k * 0.4; }
+        EP[(i * 23 + k) * 2] = x; EP[(i * 23 + k) * 2 + 1] = y;
       }
     }
-    return d;
   }
-  const dist = [];
-  for (let i = 0; i < N; i++) dist.push(bfs(i));
-
-  function stepMissile(m, tx, ty) {
-    const mc = cellOf(m.x, m.y), tc = cellOf(tx, ty);
-    if (mc !== tc) {
-      let best = mc;
-      for (const v of adj[mc]) if (dist[tc][v] < dist[tc][best]) best = v;
-      tx = cx(best); ty = cy(best);
-    }
-    const d = wrap(Math.atan2(ty - m.y, tx - m.x) - m.a);
-    m.a += Math.max(-K.MISSILE_TURN, Math.min(K.MISSILE_TURN, d));
-    m.x += Math.cos(m.a) * K.MISSILE_SPEED; m.y += Math.sin(m.a) * K.MISSILE_SPEED;
-    return !wallAt(m.x, m.y, K.MISSILE_R);
-  }
-
-  function traj(x, y, vx, vy, r) {
-    const p = new Float32Array(H * 4);
-    for (let i = 0; i < H * 2; i++) {
-      const nx = x + vx / 2;
-      if (wallAt(nx, y, r)) vx = -vx; else x = nx;
-      const ny = y + vy / 2;
-      if (wallAt(x, ny, r)) vy = -vy; else y = ny;
-      p[i * 2] = x; p[i * 2 + 1] = y;
-    }
-    return p;
-  }
-  function muzzle(x, y, a) {
-    const d = R + K.SHELL_R + 1;
-    const mx = x + Math.cos(a) * d, my = y + Math.sin(a) * d;
-    return wallAt(mx, my, K.SHELL_R) ? [x, y] : [mx, my];
-  }
-
-  const prevPos = {};
-  let enemies = [], preds = [], threats = [], homing = [], mines = [], meX = 0, meY = 0;
-  const danger = new Uint8Array(120 * 80);
-  let goal = -1, goalAge = 0, heldFor = 0, aim = null;
-
-  // keep a threat only for the ticks in which we could possibly reach it
-  function addThreat(path, r, from, life, soft, bit) {
-    let first = 0, last = 0;
-    for (let t = from; t <= life; t++) {
-      const k = t * 4 - 2;
-      if (near2(path[k], path[k + 1], meX, meY, t * 1.6 + R + 14)) { if (!first) first = t; last = t; }
-    }
-    if (!first) return false;
-    threats.push({ path, r, from: first, life: last, soft, bit });
-    return true;
-  }
-  function stamp(x, y, w) {
-    const gx = x >> 3, gy = y >> 3;
-    for (let j = gy - 1; j <= gy + 1; j++) for (let i = gx - 1; i <= gx + 1; i++) {
-      if (i >= 0 && j >= 0 && i < 120 && j < 80 && danger[j * 120 + i] < w) danger[j * 120 + i] = w;
-    }
-  }
-
-  function run(st, move, turn, from, to) {
-    const p = st.p;
-    for (let t = from; t <= to; t++) {
-      step(p, move, turn);
-      const x = p.x, y = p.y;
-      for (let i = 0; i < threats.length; i++) {
-        const q = threats[i];
-        if (t > q.life || t < q.from) continue;
-        const k = t * 4 - 4, a = q.path;
-        let dx = a[k + 2] - x, dy = a[k + 3] - y;
-        if (dx > 26 || dx < -26 || dy > 26 || dy < -26) continue;
-        let d2 = dx * dx + dy * dy;
-        dx = a[k] - x; dy = a[k + 1] - y;
-        if (dx * dx + dy * dy < d2) d2 = dx * dx + dy * dy;
-        const gap = Math.sqrt(d2) - R - q.r;
-        if (q.soft) {
-          if (gap < 1 && !(st.seen & (1 << q.bit))) { st.seen |= 1 << q.bit; st.soft += q.soft * (1 - t / 80); }
-        } else {
-          if (gap < 0.8 && st.death > t) st.death = t;
-          if (gap < st.clear) st.clear = gap;
+  // trace one of my projectiles: first enemy hit, and whether it endangers me
+  // mode: 0 bouncing, 1 laser, 2 rocket
+  function trace(x, y, a, speed, r, maxT, mode, foes, myPath) {
+    const q = { x, y, vx: cos(a) * speed, vy: sin(a) * speed }, g = mapFor(r);
+    let hit = null, ht = 0, hx = 0, hy = 0, self = false, bn = 0;
+    const R = TR + r - 2.5, R2 = R * R, S = TR + r + 3, n = foes.length;
+    for (let t = 1; t <= maxT && !self; t++) {
+      const k = t < 22 ? t : 22;
+      for (let h = 0; h < 2; h++) {
+        if (mode === 2) { q.x += q.vx / 2; q.y += q.vy / 2; }
+        else if (bounce(q, g)) bn++;
+        if (mode === 1 && bn > C.LASER_BOUNCES) return { hit, t: ht, self, x: hx, y: hy };
+        if (!hit) for (let i = 0; i < n; i++) {
+          const j = (i * 23 + k) * 2, dx = EP[j] - q.x, dy = EP[j + 1] - q.y;
+          if (dx * dx + dy * dy < R2) { hit = foes[i]; ht = t; hx = q.x; hy = q.y; break; }
         }
+        if (hit && (ht < 14 || !myPath)) return { hit, t: ht, self, x: hx, y: hy };
+        if (myPath && t <= H + 8 && (mode === 1 ? bn > 0 : t > (mode === 2 ? C.ROCKET_GRACE : C.SELF_GRACE))) {
+          const i = min(t, H) - 1, dx = myPath[i * 2] - q.x, dy = myPath[i * 2 + 1] - q.y;
+          if (dx * dx + dy * dy < S * S) { self = true; break; }
+        }
+      }
+    }
+    return { hit, t: ht, self, x: hx, y: hy };
+  }
+  function muzzle(p, a, r) {
+    const d = TR + r + 1, x = p.x + cos(a) * d, y = p.y + sin(a) * d;
+    return blk(mapFor(r), x, y) ? null : [x, y];
+  }
+
+  function strategy(obs, me, foes, mines, myC) {
+    const fc = foes.map(e => cellOf(e.x, e.y));
+    for (let c = 0; c < NC; c++) {
+      let v = adj[c].length <= 1 ? 0.8 : adj[c].length >= 3 ? -0.15 : 0;
+      for (let i = 0; i < fc.length; i++) {
+        const d = dist(c, fc[i]);
+        if (d < 8) v += 3 * exp(-d / 1.6);
+        if (los(c, fc[i])) v += 0.7;
+      }
+      danger[c] = v;
+    }
+    for (const m of mines) danger[cellOf(m.x, m.y)] += 2.5;
+    for (const m of obs.missiles) if (m.target === me.id) {
+      const mc = cellOf(m.x, m.y);
+      for (let c = 0; c < NC; c++) danger[c] += 3 * exp(-dist(c, mc) / 2);
+    }
+    cost.fill(1e9); done.fill(0); first.fill(myC);
+    cost[myC] = 0;
+    for (let k = 0; k < NC; k++) {
+      let b = -1, bv = 1e10;
+      for (let c = 0; c < NC; c++) if (!done[c] && cost[c] < bv) { b = c; bv = cost[c]; }
+      if (b < 0) break;
+      done[b] = 1;
+      for (const n of adj[b]) {
+        const v = bv + 1 + max(0, danger[n]) * 1.2;
+        if (v < cost[n]) { cost[n] = v; first[n] = b === myC ? n : first[b]; }
+      }
+    }
+    const boxes = [];
+    if (!me.weapon) for (const p of obs.pickups) {
+      const c = cellOf(p.x, p.y);
+      let rival = 999;
+      for (let i = 0; i < foes.length; i++) if (!foes[i].weapon) rival = min(rival, dist(c, fc[i]));
+      boxes.push({ c, s: rival + 1 >= dist(myC, c) ? 9 : 4 });
+    }
+    const hunt = me.weapon || foes.length <= 2, wt = foes.length <= 2 ? 0.9 : 0.35;
+    let best = myC, bs = -1e9;
+    for (let c = 0; c < NC; c++) {
+      let s = -danger[c] * 3 - cost[c] * 0.35;
+      for (const p of boxes) if (p.c === c) s += p.s;
+      if (hunt && fc.length) {
+        let d = 999;
+        for (let i = 0; i < fc.length; i++) d = min(d, dist(c, fc[i]));
+        s -= abs(d - 3) * wt;
+      }
+      if (goal && goal.c === c) s += 0.8;
+      if (s > bs) { bs = s; best = c; }
+    }
+    goal = { c: best, way: first[best] };
+  }
+
+  // simulate my tank over [t0,t1), accumulating hit time and penalty
+  function run(st, act, t0, t1, out, flags, T, myId, tanks, mines) {
+    const p = st.p;
+    for (let t = t0; t < t1; t++) {
+      step(p, act[0], act[1]);
+      const px = p.x, py = p.y;
+      out[t * 2] = px; out[t * 2 + 1] = py;
+      for (let i = 0; i < hard.length; i++) {
+        const h = hard[i];
+        if (t >= h.n || t + 1 <= h.from) continue;
+        const q = h.pts, j = t * 4, R = h.R + 1;
+        const ax = q[j] - px, ay = q[j + 1] - py;
+        if (ax > 24 || ax < -24 || ay > 24 || ay < -24) continue;
+        const bx = q[j + 2] - px, by = q[j + 3] - py;
+        const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, d2 = a2 < b2 ? a2 : b2;
+        if (d2 < R * R) { if (t < st.hit) st.hit = t; }
+        else if (d2 < (R + 6) * (R + 6)) st.pen += (R + 6 - sqrt(d2)) * 5 / (1 + t / 18);
+      }
+      for (let i = 0; i < soft.length; i++) {
+        const h = soft[i];
+        if (t >= h.n || flags[i]) continue;
+        const q = h.pts, j = t * 4, dx = q[j + 2] - px, dy = q[j + 3] - py, R = h.R + 2;
+        if (dx * dx + dy * dy < R * R) { flags[i] = 1; st.pen += 90 * h.w / (1 + t / 12); }
       }
       for (let i = 0; i < st.ms.length; i++) {
         const m = st.ms[i];
-        if (!m.live || t > m.ttl) continue;
-        m.live = stepMissile(m, x, y);
-        if (m.live && near2(m.x, m.y, x, y, R + K.MISSILE_R + 1) && (!m.own || m.age + t > K.MISSILE_GRACE) && st.death > t) st.death = t;
+        if (m.dead || t >= m.ttl) continue;
+        let tx = px, ty = py;
+        if (m.target !== myId) {
+          const e = tanks[m.target];
+          if (e && e.alive) { tx = e.x; ty = e.y; }
+          else if (dist(cellOf(m.x, m.y), cellOf(px, py)) > C.MISSILE_SEEK) continue;
+        }
+        missileStep(m, tx, ty);
+        if (m.dead) continue;
+        const d = hyp(m.x - px, m.y - py);
+        if (d < TR + C.MISSILE_R + 2 && (m.owner !== myId || m.age + t > C.MISSILE_GRACE)) {
+          if (t < st.hit) st.hit = t;
+        } else if (d < 45) st.pen += (45 - d) * 0.12;
       }
       for (let i = 0; i < mines.length; i++) {
         const m = mines[i];
-        if (t >= m.armsIn && near2(m.x, m.y, x, y, K.MINE_TRIGGER + 2) && st.death > t) st.death = t;
-      }
-      if (t % 8 === 0) st.soft += danger[clampI(y >> 3, 79) * 120 + clampI(x >> 3, 119)] * 0.25;
-      if (t <= 24 && t % 8 === 0) for (const e of enemies) {
-        if (near2(e.x, e.y, x, y, 80)) st.soft += (80 - Math.hypot(e.x - x, e.y - y)) * 0.08;
-      }
-      if (st.death <= t) return;
-    }
-  }
-  const clone = s => ({ p: { x: s.p.x, y: s.p.y, a: s.p.a }, death: s.death, clear: s.clear, soft: s.soft, seen: s.seen, ms: s.ms.map(m => Object.assign({}, m)) });
-  const FIRST = [[1, 0], [1, -1], [1, 1], [0, 0], [-1, 0], [-1, -1], [-1, 1], [0, -1], [0, 1]];
-  const SECOND = [[1, 0], [1, -1], [1, 1], [-1, 0], [0, 0]];
-
-  function evaluate(self, a1) {
-    const st = { p: { x: self.x, y: self.y, a: self.angle }, death: H + 1, clear: 6, soft: 0, seen: 0, ms: homing.map(m => Object.assign({}, m)) };
-    run(st, a1[0], a1[1], 1, SPLIT);
-    if (st.death <= SPLIT) return { death: st.death, score: st.death * 1000, clean: false };
-    let best = -1e9, bd = 0;
-    for (const a2 of SECOND) {
-      const s = clone(st);
-      run(s, a2[0], a2[1], SPLIT + 1, H);
-      const v = s.death * 1000 + s.clear * 4 - s.soft;
-      if (v > best) { best = v; bd = s.death; }
-      if (s.death > H && s.clear >= 6 && s.soft - st.soft < 1) break;
-    }
-    return { death: bd, score: best, clean: bd > H && best >= 22 };
-  }
-
-  function shotHit(x, y, a, speed, r, ticks, selfCheck) {
-    const m = muzzle(x, y, a);
-    let px = m[0], py = m[1], vx = Math.cos(a) * speed, vy = Math.sin(a) * speed;
-    for (let t = 1; t <= ticks; t++) {
-      for (let h = 0; h < 2; h++) {
-        const nx = px + vx / 2;
-        if (wallAt(nx, py, r)) vx = -vx; else px = nx;
-        const ny = py + vy / 2;
-        if (wallAt(px, ny, r)) vy = -vy; else py = ny;
-      }
-      const k = Math.min(t, 40) * 2;
-      for (let i = 0; i < enemies.length; i++) {
-        const p = preds[i];
-        if (near2(p[k], p[k + 1], px, py, t < 40 || enemies[i].frozen ? R : R - 4)) return t;
-      }
-      if (selfCheck && t > K.SELF_GRACE && near2(px, py, x, y, R + r + 2)) return 0;
-    }
-    return 0;
-  }
-  function laserHit(x, y, a) {
-    const m = muzzle(x, y, a);
-    let px = m[0], py = m[1], dx = Math.cos(a) * 3, dy = Math.sin(a) * 3, b = 0;
-    for (let l = 0; l < K.LASER_RANGE; l += 3) {
-      let bounced = false;
-      if (wallAt(px + dx, py, 0)) { dx = -dx; bounced = true; } else px += dx;
-      if (wallAt(px, py + dy, 0)) { dy = -dy; bounced = true; } else py += dy;
-      if (bounced && ++b > K.LASER_BOUNCES) return false;
-      for (let i = 0; i < enemies.length; i++) if (near2(enemies[i].x, enemies[i].y, px, py, R - 2)) return true;
-      if (b > 0 && near2(x, y, px, py, R + 2)) return false;
-    }
-    return false;
-  }
-  function rocketHit(x, y, a) {
-    const m = muzzle(x, y, a), c = Math.cos(a) * K.ROCKET_SPEED, s = Math.sin(a) * K.ROCKET_SPEED;
-    for (let t = 1; t < 200; t++) {
-      const px = m[0] + c * t, py = m[1] + s * t;
-      if (px < 0 || py < 0 || px > W || py > HT) return false;
-      const k = Math.min(t, 40) * 2;
-      for (let i = 0; i < enemies.length; i++) {
-        if (near2(preds[i][k], preds[i][k + 1], px, py, t < 50 ? R : R - 4)) return true;
+        if (T + t < m.arm - 8 || T + t > m.end) continue;
+        const dx = m.x - px, dy = m.y - py, R = C.MINE_TRIGGER + 5;
+        if (dx * dx + dy * dy < R * R && t < st.hit) st.hit = t;
       }
     }
-    return false;
   }
-  function shotgunHit(x, y, a) {
-    for (let i = 0; i < K.PELLETS; i++) {
-      const b = a - K.PELLET_SPREAD / 2 + K.PELLET_SPREAD * i / (K.PELLETS - 1);
-      if (shotHit(x, y, b, K.PELLET_SPEED, K.PELLET_R, 36, false)) return true;
-    }
-    return false;
-  }
-  function missileGood(x, y, a) {
-    let target = null, bd = 999;
-    const here = cellOf(x, y);
-    for (const e of enemies) {
-      const d = dist[here][cellOf(e.x, e.y)];
-      if (d < bd) { bd = d; target = e; }
-    }
-    if (!target || bd > 12 || homing.length || threats.some(q => !q.soft)) return false;
-    for (const e of enemies) if (e !== target && dist[here][cellOf(e.x, e.y)] < 3) return false;
-    const m0 = muzzle(x, y, a), m = { x: m0[0], y: m0[1], a };
-    for (let t = 1; t < 300; t++) {
-      if (!stepMissile(m, target.x, target.y)) return false;
-      if (t > K.MISSILE_GRACE && near2(m.x, m.y, x, y, R + 8)) return false;
-      if (near2(m.x, m.y, target.x, target.y, R + 3)) return true;
-    }
-    return false;
-  }
+  const copyMs = l => l.map(m => ({ x: m.x, y: m.y, a: m.a, target: m.target, owner: m.owner, age: m.age, ttl: m.ttl, dead: m.dead }));
 
   return {
     tick(obs) {
-      const started = Date.now();
-      const me = obs.self;
-      meX = me.x; meY = me.y;
-      enemies = obs.enemies;
-      preds = enemies.map(e => {
-        const o = prevPos[e.id] || e;
-        const vx = e.frozen ? 0 : e.x - o.x, vy = e.frozen ? 0 : e.y - o.y;
-        const p = { x: e.x, y: e.y }, a = new Float32Array(82);
-        for (let t = 0; t <= 40; t++) {
-          a[t * 2] = p.x; a[t * 2 + 1] = p.y;
-          if (t < 28) { p.x += vx; p.y += vy; pushOut(p); }
-        }
-        return a;
+      const me = obs.self, T = obs.tick;
+      const foes = obs.enemies.map(e => {
+        const p = prev[e.id];
+        let vx = 0, vy = 0;
+        if (p && !e.frozen) { vx = e.x - p.x; vy = e.y - p.y; }
+        return { id: e.id, x: e.x, y: e.y, angle: e.angle, weapon: e.weapon, frozen: e.frozen, vx, vy };
       });
-      for (const e of enemies) prevPos[e.id] = { x: e.x, y: e.y };
+      for (const t of obs.tanks) {
+        const p = prev[t.id];
+        if (p && t.id !== me.id) {
+          if (p.weapon === 'mine' && t.weapon !== 'mine' && t.alive)
+            enemyMines.push({ x: t.x, y: t.y, arm: T + C.MINE_ARM, end: T + C.MINE_LIFE });
+          if (p.alive && !t.alive)
+            enemyMines = enemyMines.filter(m => hyp(m.x - t.x, m.y - t.y) > C.MINE_BLAST || T < m.arm);
+        }
+        prev[t.id] = { x: t.x, y: t.y, weapon: t.weapon, alive: t.alive };
+      }
+      enemyMines = enemyMines.filter(m => m.end > T);
       if (me.frozen) return { move: 0, turn: 0, fire: false, special: false };
+      const mines = enemyMines.concat(obs.mines.map(m => ({ x: m.x, y: m.y, arm: T + m.armsIn, end: T + m.ttl })));
 
-      threats = []; homing = [];
-      danger.fill(0);
+      // threats
+      used = 0; hard.length = 0; soft.length = 0;
       for (const s of obs.shells) {
-        if (!near2(s.x, s.y, meX, meY, H * 5 + 30)) continue;
-        const r = s.kind === 'pellet' ? K.PELLET_R : K.SHELL_R;
-        addThreat(traj(s.x, s.y, s.vx, s.vy, r), r, s.owner === me.id ? Math.max(1, K.SELF_GRACE - s.age + 1) : 1, Math.min(H, s.ttl), 0, 0);
+        const r = s.kind === 'pellet' ? C.PELLET_R : s.kind === 'burst' ? C.BURST_R : C.SHELL_R;
+        track(hard, s.x, s.y, s.vx, s.vy, r, 0, s.owner === me.id ? C.SELF_GRACE - s.age : 0, s.ttl, 0, 1, me);
       }
-      for (const k of obs.rockets) {
-        const p = new Float32Array(H * 4);
-        for (let i = 0; i < H * 2; i++) { p[i * 2] = k.x + k.vx * (i + 1) / 2; p[i * 2 + 1] = k.y + k.vy * (i + 1) / 2; }
-        addThreat(p, K.ROCKET_R + 0.5, k.owner === me.id ? Math.max(1, K.ROCKET_GRACE - k.age + 1) : 1, H, 0, 0);
+      for (const l of obs.lasers)
+        track(hard, l.x, l.y, l.vx, l.vy, C.LASER_R, 1, l.owner === me.id && l.bounces === 0 ? 8 : 0, l.ttl, l.bounces, 1, me);
+      for (const r of obs.rockets)
+        track(hard, r.x, r.y, r.vx, r.vy, C.ROCKET_R, 2, r.owner === me.id ? C.ROCKET_GRACE - r.age : 0, H, 0, 1, me);
+      for (const f of obs.fragments) track(hard, f.x, f.y, f.vx, f.vy, C.FRAG_R, 2, 0, f.ttl, 0, 1, me);
+
+      for (const e of foes) {
+        if (e.frozen || hyp(e.x - me.x, e.y - me.y) > 300) continue;
+        const add = (a, sp, r, type, wt) => {
+          const d = TR + r + 1;
+          let x = e.x + cos(a) * d, y = e.y + sin(a) * d;
+          if (type !== 2 && blk(mapFor(r), x, y)) { x = e.x; y = e.y; }
+          if (soft.length < 128) track(soft, x, y, cos(a) * sp, sin(a) * sp, r, type, 0, H, 0, wt, me);
+        };
+        add(e.angle, C.SHELL_SPEED, C.SHELL_R, 0, 1);
+        add(e.angle - 0.2, C.SHELL_SPEED, C.SHELL_R, 0, 0.4);
+        add(e.angle + 0.2, C.SHELL_SPEED, C.SHELL_R, 0, 0.4);
+        if (e.weapon === 'laser') add(e.angle, C.LASER_SPEED, 3, 1, 2.5);
+        if (e.weapon === 'rocket') add(e.angle, C.ROCKET_SPEED, 5, 2, 2);
+        if (e.weapon === 'shotgun') for (const o of [-0.3, -0.1, 0.1, 0.3]) add(e.angle + o, C.PELLET_SPEED, C.PELLET_R, 0, 1);
       }
-      for (const m of obs.missiles) {
-        const st = { x: m.x, y: m.y, a: m.angle, ttl: m.ttl, age: m.age, own: m.owner === me.id, live: true };
-        if (!near2(m.x, m.y, meX, meY, 260)) continue;
-        if (m.target === me.id) { homing.push(st); continue; }
-        const t = obs.tanks[m.target];
-        const p = new Float32Array(H * 4);
-        let n = 0;
-        for (; n < Math.min(H, m.ttl); n++) {
-          const ox = st.x, oy = st.y;
-          if (!t || !stepMissile(st, t.x, t.y)) break;
-          p[n * 4] = (ox + st.x) / 2; p[n * 4 + 1] = (oy + st.y) / 2; p[n * 4 + 2] = st.x; p[n * 4 + 3] = st.y;
+
+      const myC = cellOf(me.x, me.y);
+      if (!goal) goal = { c: myC, way: myC };
+      if (T % 12 === 4) strategy(obs, me, foes, mines, myC);
+      let wx = cx(goal.way), wy = cy(goal.way);
+      if (myC === goal.way && goal.c !== myC) { const n = nextCell(myC, goal.c); wx = cx(n); wy = cy(n); }
+      if (!me.weapon) for (const p of obs.pickups) if (cellOf(p.x, p.y) === myC) { wx = p.x; wy = p.y; }
+
+      predict(foes);
+      // aim search, on ticks that do not run strategy
+      if (T % 6 === 2) {
+        aim = null;
+        let bs = 1e9;
+        if (foes.length) for (let k = -12; k <= 12; k++) {
+          const a = me.angle + k * 0.1, m = muzzle(me, a, C.SHELL_R);
+          if (!m || abs(k) * 1.5 >= bs) continue;
+          const res = trace(m[0], m[1], a, C.SHELL_SPEED, C.SHELL_R, 50, 0, foes, null);
+          const s = res.t + abs(k) * 1.5;
+          if (res.hit && s < bs && hyp(me.x - res.x, me.y - res.y) > 20) { bs = s; aim = a; }
         }
-        addThreat(p, K.MISSILE_R + 1, 1, n, 0, 0);
       }
-      mines = obs.mines.filter(m => near2(m.x, m.y, meX, meY, 140));
-      let bit = 0;
-      for (const e of enemies) {
-        const close = near2(e.x, e.y, meX, meY, 130);
-        if (near2(e.x, e.y, meX, meY, 280)) {
-          const m = muzzle(e.x, e.y, e.angle);
-          if (addThreat(traj(m[0], m[1], Math.cos(e.angle) * K.SHELL_SPEED, Math.sin(e.angle) * K.SHELL_SPEED, K.SHELL_R),
-            K.SHELL_R, 1, H, close ? 90 : 40, bit)) bit++;
+
+      // plan search
+      const myMissiles = [];
+      for (const m of obs.missiles)
+        if (hyp(m.x - me.x, m.y - me.y) < 300)
+          myMissiles.push({ x: m.x, y: m.y, a: m.angle, target: m.target, owner: m.owner, age: m.age, ttl: m.ttl, dead: false });
+      const bursts = obs.shells.filter(s => s.kind === 'burst');
+      let bestScore = -1e18, bestI = 4, bestHit = 0;
+      for (let i = 0; i < 9; i++) {
+        const s0 = { p: { x: me.x, y: me.y, a: me.angle }, hit: H, pen: 0, ms: copyMs(myMissiles) };
+        used0.fill(0);
+        run(s0, acts[i], 0, SEG, path0, used0, T, me.id, obs.tanks, mines);
+        const mx = s0.p.x, my = s0.p.y, ma = s0.p.a;
+        // parts of the score that depend only on the first action
+        let base = 0;
+        const head = abs(norm(atan2(wy - my, wx - mx) - ma));
+        if (hyp(wx - mx, wy - my) > 14) base -= min(head, PI - head * 0.6) * 5;
+        for (const e of foes) {
+          const d = hyp(mx - e.x, my - e.y);
+          if (d < 100) base -= (100 - d) * 0.4;
         }
-        if (e.weapon === 'laser' || e.weapon === 'rocket') {
-          let x = e.x, y = e.y, dx = Math.cos(e.angle) * 8, dy = Math.sin(e.angle) * 8, b = 0;
-          const laser = e.weapon === 'laser';
-          for (let l = 0; l < 1100; l += 8) {
-            if (laser && wallAt(x + dx, y, 0)) { dx = -dx; b++; } else x += dx;
-            if (laser && wallAt(x, y + dy, 0)) { dy = -dy; b++; } else y += dy;
-            if (b > 4 || x < 0 || y < 0 || x > W || y > HT) break;
-            if (l > 12) stamp(x, y, 35);
+        if (aim !== null && me.shellsLive < C.MAX_SHELLS)
+          base -= abs(norm(aim - (me.angle + acts[i][1] * C.TURN_RATE * 3))) * 14;
+        if (i === lastA) base += 1.5;
+        for (let n = 0; n < second.length; n++) {
+          const j = second[n];
+          const s = { p: { x: mx, y: my, a: ma }, hit: s0.hit, pen: s0.pen, ms: copyMs(s0.ms) };
+          usedF.set(used0);
+          path.set(path0);
+          run(s, acts[j], SEG, H, path, usedF, T, me.id, obs.tanks, mines);
+          let score = base - s.pen;
+          if (s.hit < H) score -= 100000 - s.hit * 1500;
+          score -= hyp(path[42] - wx, path[43] - wy) * 0.55;
+          for (const e of foes) {
+            const d = hyp(s.p.x - e.x, s.p.y - e.y);
+            if (d < 90) score -= (90 - d) * 0.15;
           }
-        } else if (e.weapon === 'shotgun' && near2(e.x, e.y, meX, meY, 260)) {
-          for (let o = -0.3; o <= 0.31; o += 0.15) {
-            for (let l = 20; l < 210; l += 10) {
-              const x = e.x + Math.cos(e.angle + o) * l, y = e.y + Math.sin(e.angle + o) * l;
-              if (wallAt(x, y, 0)) break;
-              stamp(x, y, 25);
+          for (const b of bursts) {
+            const d = hyp(path[40] - b.x, path[41] - b.y);
+            if (d < 170) score -= (170 - d) * 0.25;
+          }
+          if (acts[j][0] !== 0) score += 0.3;
+          if (score > bestScore) { bestScore = score; bestI = i; bestHit = s.hit; bestPath.set(path); }
+        }
+      }
+      lastA = bestI;
+      const act = acts[bestI];
+
+      // shooting
+      const np = { x: me.x, y: me.y, a: me.angle };
+      step(np, act[0], act[1]);
+      let fire = false, special = false;
+      const safeNow = bestHit >= H;
+
+      if (me.cooldown === 0 && me.shellsLive < C.MAX_SHELLS && foes.length) {
+        const m = muzzle(np, np.a, C.SHELL_R);
+        if (m) {
+          const res = trace(m[0], m[1], np.a, C.SHELL_SPEED, C.SHELL_R, 80, 0, foes, bestPath);
+          if (res.hit && !res.self) {
+            const limit = me.shellsLive < 2 ? 75 : me.shellsLive < 4 ? 45 : 22;
+            if (res.t <= limit || res.hit.frozen) fire = true;
+          }
+        }
+      }
+
+      const w = me.weapon;
+      if (w !== 'mine') mineSince = -1;
+      if (w && foes.length) {
+        if (w === 'laser' || w === 'rocket' || w === 'burst') {
+          const sp = w === 'laser' ? C.LASER_SPEED : w === 'rocket' ? C.ROCKET_SPEED : C.BURST_SPEED;
+          const r = w === 'laser' ? C.LASER_R : w === 'rocket' ? C.ROCKET_R : C.BURST_R;
+          let m = muzzle(np, np.a, r);
+          if (w === 'rocket') m = [np.x + cos(np.a) * (TR + r + 1), np.y + sin(np.a) * (TR + r + 1)];
+          if (m) {
+            const mode = w === 'laser' ? 1 : w === 'rocket' ? 2 : 0;
+            const res = trace(m[0], m[1], np.a, sp, r, 80, mode, foes, bestPath);
+            if (res.hit && !res.self) {
+              if (w === 'burst') special = res.t <= 65 && hyp(res.x - np.x, res.y - np.y) > 170;
+              else special = res.t <= 36 || res.hit.frozen;
             }
           }
-        }
-      }
-
-      // navigation
-      const here = cellOf(me.x, me.y);
-      const blocked = new Array(N).fill(false);
-      for (const m of obs.mines) blocked[cellOf(m.x, m.y)] = true;
-      const prev = new Array(N).fill(-1);
-      const reach = bfs(here, blocked, prev);
-      const eCells = enemies.map(e => cellOf(e.x, e.y));
-      const nearest = c => { let b = 30; for (let i = 0; i < eCells.length; i++) if (dist[eCells[i]][c] < b) b = dist[eCells[i]][c]; return b; };
-
-      let pick = -1, pickD = 999;
-      if (!me.weapon) {
-        for (const p of obs.pickups) {
-          const c = cellOf(p.x, p.y), d = reach[c];
-          if (d < pickD && d < 12 && d <= nearest(c) + (enemies.length < 3 ? 2 : 0)) { pickD = d; pick = c; }
-        }
-      }
-      goalAge++;
-      if (pick >= 0) goal = pick;
-      else if (goal < 0 || goalAge > 20 || reach[goal] >= 999) {
-        const hunt = me.weapon && me.weapon !== 'mine' && enemies.length <= 2;
-        const close = [];
-        for (let c = 0; c < N; c++) close.push(nearest(c));
-        const value = c => {
-          let v = 0;
-          if (hunt) v = -Math.abs(close[c] - 3) * 2;
-          else {
-            v = Math.min(close[c], 7) * 1.6;
-            for (const ec of eCells) if (dist[ec][c] < 7) v -= (7 - dist[ec][c]) * 0.35;
+        } else if (w === 'shotgun') {
+          let hits = 0, self = false;
+          for (let k = 0; k < C.PELLETS; k++) {
+            const a = np.a - C.PELLET_SPREAD / 2 + C.PELLET_SPREAD * k / (C.PELLETS - 1);
+            const m = muzzle(np, a, C.PELLET_R) || [np.x, np.y];
+            const res = trace(m[0], m[1], a, C.PELLET_SPEED, C.PELLET_R, 40, 0, foes, bestPath);
+            if (res.self) self = true;
+            if (res.hit && res.t <= 36) hits++;
           }
-          v += adj[c].length * 1.3 - (adj[c].length === 1 ? 3 : 0) - reach[c] * 0.45;
-          for (let u = c; u !== here && u >= 0; u = prev[u]) if (close[u] < 2) v -= 3;
-          return v;
-        };
-        let bv = goal >= 0 && reach[goal] < 999 ? value(goal) + 1.2 : -1e9;
-        for (let c = 0; c < N; c++) {
-          if (reach[c] >= 999) continue;
-          const v = value(c);
-          if (v > bv) { bv = v; goal = c; }
-        }
-        goalAge = 0;
-      }
-      if (goal < 0) goal = here;
-
-      let way = goal;
-      while (way !== here && prev[way] !== here && prev[way] >= 0) way = prev[way];
-      let tx = cx(way), ty = cy(way);
-      if (way !== here && way !== goal && near2(tx, ty, me.x, me.y, 20)) {
-        let nxt = goal;
-        while (prev[nxt] !== way && prev[nxt] >= 0) nxt = prev[nxt];
-        tx = cx(nxt); ty = cy(nxt);
-      }
-      let want = [0, 0];
-      const dd = Math.hypot(tx - me.x, ty - me.y);
-      if (dd > 7) {
-        const diff = wrap(Math.atan2(ty - me.y, tx - me.x) - me.angle);
-        if (Math.abs(diff) > 2.4 && dd < 80) want = [-1, clampT(wrap(diff + PI) / TR)];
-        else want = [Math.abs(diff) < 0.5 ? 1 : Math.abs(diff) < 1.2 ? 0.4 : 0, clampT(diff / TR)];
-      } else if (obs.enemy) {
-        want = [0, clampT(wrap(Math.atan2(obs.enemy.y - me.y, obs.enemy.x - me.x) - me.angle) / TR)];
-      }
-
-      // aim assist, rescanned every few ticks
-      const w = me.weapon;
-      const longGun = w === 'laser' || w === 'rocket';
-      if (!enemies.length || (pick >= 0 && pickD <= 2)) aim = null;
-      else if ((obs.tick + me.id) % 4 === 0) {
-        aim = null;
-        const canShoot = me.cooldown <= 6 && me.shellsLive < K.MAX_SHELLS - 1;
-        if (longGun || (canShoot && obs.enemy && near2(obs.enemy.x, obs.enemy.y, me.x, me.y, 300))) {
-          const range = longGun ? 12 : 6;
-          for (let i = 0; i <= range * 2 && Date.now() - started < 5; i++) {
-            const k = (i & 1 ? 1 : -1) * Math.ceil(i / 2), a = me.angle + k * TR;
-            const ok = w === 'laser' ? laserHit(me.x, me.y, a) : w === 'rocket' ? rocketHit(me.x, me.y, a) :
-              shotHit(me.x, me.y, a, K.SHELL_SPEED, K.SHELL_R, 70, true);
-            if (ok) { aim = a; break; }
+          special = !self && hits >= 2;
+        } else if (w === 'missile' && safeNow && T % 6 === 5) {
+          const here = cellOf(np.x, np.y);
+          let tgt = null, td = 999;
+          for (const e of foes) {
+            const d = dist(here, cellOf(e.x, e.y));
+            if (d < td) { td = d; tgt = e; }
           }
+          if (tgt && td <= C.MISSILE_SEEK) {
+            const m = { x: np.x, y: np.y, a: np.a, dead: false };
+            let t = 0, ok = false;
+            for (; t < 200 && !m.dead; t++) {
+              missileStep(m, tgt.x, tgt.y);
+              if (hyp(m.x - tgt.x, m.y - tgt.y) < TR + C.MISSILE_R) { ok = true; break; }
+            }
+            if (ok) {
+              let safe = !obs.missiles.some(x => x.target === me.id);
+              const dur = min(120, t + 5), R = (TR + 7) * (TR + 7);
+              for (const s of obs.shells.concat(obs.lasers)) {
+                if (!safe) break;
+                const q = { x: s.x, y: s.y, vx: s.vx, vy: s.vy };
+                for (let k = 0; k < dur * 2; k++) {
+                  bounce(q, m25);
+                  const dx = q.x - np.x, dy = q.y - np.y;
+                  if (dx * dx + dy * dy < R) { safe = false; break; }
+                }
+              }
+              for (const e of foes) {
+                if (e.frozen) continue;
+                if (dist(here, cellOf(e.x, e.y)) <= 2 && (e !== tgt || t > 35)) safe = false;
+                const toMe = atan2(np.y - e.y, np.x - e.x);
+                if (abs(norm(toMe - e.angle)) < 0.35 && hyp(np.x - e.x, np.y - e.y) < 230) safe = false;
+              }
+              special = safe;
+            }
+          }
+        } else if (w === 'mine') {
+          if (mineSince < 0) mineSince = T;
+          let d = 999;
+          for (const e of foes) d = min(d, dist(myC, cellOf(e.x, e.y)));
+          if (act[0] !== 0 && safeNow && (d <= 3 || T - mineSince > 600)) special = true;
         }
       }
-      if (aim !== null) {
-        const diff = wrap(aim - me.angle) / TR;
-        want = [Math.abs(diff) > 3 ? 0 : want[0] * 0.4, clampT(diff)];
-      }
-
-      // keep the wanted action if it is clean, otherwise search for a safer one
-      let best = want, bestEval = evaluate(me, want);
-      if (!bestEval.clean) {
-        let bestScore = bestEval.score;
-        for (const a of FIRST) {
-          if (Date.now() - started > 8) break;
-          const ev = evaluate(me, a);
-          const s = ev.score - Math.abs(a[0] - want[0]) * 14 - Math.abs(a[1] - want[1]) * 9;
-          if (s > bestScore) { bestScore = s; best = a; bestEval = ev; }
-        }
-      }
-
-      const p = { x: me.x, y: me.y, a: me.angle };
-      step(p, best[0], best[1]);
-      let fire = false, special = false;
-      heldFor = w ? heldFor + 1 : 0;
-      if (w && enemies.length) {
-        if (w === 'laser') special = laserHit(p.x, p.y, p.a);
-        else if (w === 'rocket') special = rocketHit(p.x, p.y, p.a);
-        else if (w === 'shotgun') special = obs.tick % 2 === 0 && bestEval.death > H && shotgunHit(p.x, p.y, p.a);
-        else if (w === 'missile') special = obs.tick % 6 === 0 && missileGood(p.x, p.y, p.a);
-        else if (w === 'mine') {
-          special = adj[here].length >= 2 && way !== here && Math.abs(best[0]) > 0.5 &&
-            (nearest(here) <= 4 || heldFor > 500) && !obs.mines.some(m => near2(m.x, m.y, p.x, p.y, 80));
-          if (special) goalAge = 99;
-        }
-      }
-      if (!special && enemies.length && me.cooldown === 0 && me.shellsLive < K.MAX_SHELLS - 1 &&
-          Date.now() - started < 9 && shotHit(p.x, p.y, p.a, K.SHELL_SPEED, K.SHELL_R, 90, true)) {
-        const m = muzzle(p.x, p.y, p.a);
-        const added = addThreat(traj(m[0], m[1], Math.cos(p.a) * K.SHELL_SPEED, Math.sin(p.a) * K.SHELL_SPEED, K.SHELL_R),
-          K.SHELL_R, K.SELF_GRACE + 1, H, 0, 0);
-        fire = !added || evaluate(me, best).death > H;
-        if (added) threats.pop();
-      }
-      return { move: best[0], turn: best[1], fire, special };
+      return { move: act[0], turn: act[1], fire, special };
     }
   };
 }

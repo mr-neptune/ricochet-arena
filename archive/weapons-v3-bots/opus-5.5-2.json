@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-2",
+  "model": "claude-opus-5-5",
+  "name": "Maze Turtle",
+  "strategy": "A cautious survivor that keeps to cells far from enemies and out of their lines of sight, and dodges every projectile with a short-horizon motion search. It grabs weapon boxes only when it can reach them first, then fires shells, lasers, rockets and shotguns only on simulated hits, drops mines in corridors near enemies, and launches GPS missiles only when no threat is near. The timeout is fixed with a per-tick time budget, a cap on how many threats are simulated, and early exits from every scan and motion search.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 667
+}

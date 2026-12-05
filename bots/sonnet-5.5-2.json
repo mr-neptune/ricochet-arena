@@ -1,9 +1,9 @@
 {
   "id": "sonnet-5.5-2",
   "model": "claude-sonnet-5-5",
-  "name": "Box Raider",
-  "strategy": "An aggressive hunter that races for weapon boxes, then stalks the most exposed target (frozen, unarmed or isolated) and presses in with led and banked shots. A short-horizon dodge planner overrides the attack only when something threatens it.",
+  "name": "Lone Wolf",
+  "strategy": "An aggressive stalker that hunts frozen or isolated tanks at a tight stand-off, turning onto direct and bank shots and grabbing boxes it can win the race to, with a dodge override for incoming fire. Collision bitmaps, distance pruning and a staggered aim search keep each tick cheap.",
   "repaired": true,
   "problems": [],
-  "seconds": 204
+  "seconds": 184
 }

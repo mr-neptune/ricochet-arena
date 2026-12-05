@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-3",
+  "model": "claude-opus-5-5",
+  "name": "Bloodhound",
+  "strategy": "An aggressive hunter that follows maze paths (avoiding mined cells) to the nearest enemy, with priority on frozen enemies. It grabs boxes it can reach before any unarmed rival. It stops to fire bank shots it has simulated to hit, and dodges with a short motion search when a projectile threatens. It uses specials offensively: wall-piercing rockets aimed straight at enemies, confirmed laser bounces, close-range shotgun blasts checked against self-hits, mines dropped in corridors near prey, and GPS missiles only when its surroundings are quiet.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 242
+}

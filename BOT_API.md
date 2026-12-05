@@ -6,9 +6,9 @@ it, including its own. Weapon boxes appear around the maze during the round;
 each holds one single-use special weapon. The last tank alive wins the round.
 After 5 minutes the round ends and every survivor shares first place.
 
-Everything is public: every tank's position, heading and held weapon, every
-projectile, every mine and every weapon box are on the board that all bots see
-each tick.
+Almost everything is public: every tank's position, heading and held weapon,
+every projectile and every weapon box are on the board that all bots see each
+tick. The one secret is mines: each bot sees only the mines it dropped.
 
 ## Rules
 
@@ -28,7 +28,7 @@ All units are pixels and ticks. The game runs at 60 ticks per second.
 | `SHELL_LIFE` | 540 | ticks before a shell disappears (9 s) |
 | `MAX_SHELLS` | 5 | live shells per tank; you cannot fire while 5 of yours are in flight |
 | `FIRE_COOLDOWN` | 12 | ticks between your shots |
-| `SELF_GRACE` | 6 | a new shell or pellet cannot hit its owner for its first 6 ticks; after that it can |
+| `SELF_GRACE` | 6 | a new shell, pellet or burst shell cannot hit its owner for its first 6 ticks; after that it can |
 | `MAX_TICKS` | 18000 | round length (5 min); survivors at the end share first place |
 
 Weapon constants are in the weapons section below. All constants are also in
@@ -56,10 +56,13 @@ Each tick, in this order:
    each half-step the x and y movements are applied separately; if either puts
    the projectile into a wall, that movement is undone and that velocity
    component is negated (a perfect mirror bounce off axis-aligned walls).
-   Rockets ignore walls. GPS missiles explode when they touch a wall.
+   Lasers bounce the same way. Rockets and burst fragments ignore walls. GPS
+   missiles explode when they touch a wall.
 7. A projectile whose centre comes within `TANK_R + its radius` of a living
    tank destroys it and disappears. The owner is credited with the kill
-   (unless it hit its owner). Then armed mines go off (see below).
+   (unless it hit its owner). A burst shell that hits a tank, or reaches the
+   end of its life, explodes into fragments (see below). Then armed mines go
+   off, and mines past their lifetime disappear.
 8. Destroyed tanks are removed; their projectiles and mines stay live. The
    round ends when one tank or none is left, or at `MAX_TICKS`.
 
@@ -76,22 +79,27 @@ angles turn clockwise on screen, because y grows downward.
 | `PICKUP_R` | 8 | pickup radius |
 | `PICKUP_CLEARANCE` | 128 | a box appears at a random cell centre at least this far from every living tank |
 
-Each box holds one of five weapons, chosen uniformly at random. The type and
+Each box holds one of six weapons, chosen uniformly at random. The type and
 position are visible to every bot from the tick the box appears.
 
 ## Weapons
 
-All five are single use. Use one with `special: true`.
+All six are single use. Use one with `special: true`.
 
-**`laser`**: an instant beam from your muzzle along your heading. It mirrors
-off walls exactly like a shell, up to `LASER_BOUNCES` = 4 bounces or
-`LASER_RANGE` = 1200 px of travel, and destroys the first tank it touches
-(centre within `TANK_R` of the beam). It cannot hit you before its first
-bounce, but it can after.
+**`laser`**: a very fast bolt from your muzzle along your heading at
+`LASER_SPEED` = 8 px per tick (2.5× a shell). It mirrors off walls exactly like
+a shell and disappears at the next wall after `LASER_BOUNCES` = 3 bounces, or
+after `LASER_RANGE` = 720 px of travel (90 ticks), whichever comes first.
+Radius `LASER_R` = 1.5. It destroys the first tank it touches. It cannot hit
+you before its first bounce, but it can after. In flight it is listed in
+`obs.lasers`.
 
-**`missile`** (GPS missile): launched along your heading. Every tick it locks
-on to the living enemy nearest to it by maze path (keeping its target while
-that target lives), and steers toward the centre of the next maze cell on the
+**`missile`** (GPS missile): launched along your heading. It locks on to the
+living enemy nearest to it by maze path, but only if that enemy is at most
+`MISSILE_SEEK` = 6 maze steps (cells) away. **If no enemy is that close, it
+locks on to you, its owner.** It keeps an enemy target while that target
+lives; while it is chasing you or its target has died, it looks again every
+tick and switches to any enemy within `MISSILE_SEEK` steps. It steers toward the centre of the next maze cell on the
 shortest path to that target, or straight at the target once in the same
 cell, turning at most `MISSILE_TURN` = 0.12 rad per tick at `MISSILE_SPEED` =
 2.4 px per tick. It explodes harmlessly if it touches a wall, and fizzles after
@@ -101,18 +109,34 @@ cell, turning at most `MISSILE_TURN` = 0.12 rad per tick at `MISSILE_SPEED` =
 or use anything** until it hits something, crashes or fizzles.
 
 **`shotgun`**: fires `PELLETS` = 7 pellets in a fan `PELLET_SPREAD` = 0.6 rad
-wide centred on your heading, at `PELLET_SPEED` = 3.6 px per tick. Pellets
-bounce like shells, have radius `PELLET_R` = 2 and last only
-`PELLET_LIFE` = 70 ticks. They do not count toward `MAX_SHELLS`.
+wide centred on your heading, at `PELLET_SPEED` = 4.5 px per tick. Pellets
+bounce like shells, have radius `PELLET_R` = 1.5 and last `PELLET_LIFE` = 540
+ticks, as long as a shell. They do not count toward `MAX_SHELLS`.
 
 **`mine`**: dropped at your tank's centre. It arms after `MINE_ARM` = 90 ticks.
 When any tank's centre comes within `MINE_TRIGGER` = 17 px of an armed mine,
 it explodes and destroys every tank whose centre is within `MINE_BLAST` = 30
-px, including you. Mines last until they explode.
+px, including you. A mine that has not exploded disappears `MINE_LIFE` = 1500
+ticks (25 s) after it was dropped. **Mines are secret: `obs.mines` lists only
+your own mines.** Other bots cannot see them; they only see that you used a
+mine (your `weapon` goes from `'mine'` to `null`).
 
 **`rocket`**: flies straight along your heading at `ROCKET_SPEED` = 5 px per
 tick, **through walls**, until it leaves the arena. Radius `ROCKET_R` = 3. It
 cannot hit you for its first `ROCKET_GRACE` = 8 ticks.
+
+**`burst`** (burst shell): a big shell fired along your heading at
+`BURST_SPEED` = 2.8 px per tick, radius `BURST_R` = 5. It bounces like a shell
+and does not count toward `MAX_SHELLS`. When it touches a tank it destroys
+that tank and explodes; if it touches nothing it explodes after
+`BURST_LIFE` = 300 ticks (5 s). The explosion throws `FRAGMENTS` = 14
+fragments from that point, each in a uniformly random direction at a random
+speed between `FRAG_SPEED_MIN` = 2 and `FRAG_SPEED_MAX` = 6 px per tick. The
+randomness comes from the game, not your bot. Fragments fly straight
+**through walls**, have radius `FRAG_R` = 1.5, last `FRAG_LIFE` = 40 ticks, and
+destroy any tank they touch, including you, from the moment they appear. In
+flight the shell is in `obs.shells` with `kind: 'burst'`; fragments are in
+`obs.fragments`.
 
 ## Your code
 
@@ -139,7 +163,7 @@ keep state in closures between calls.
 ```js
 {
   constants: { ...every constant above... },
-  weapons: ['laser', 'missile', 'shotgun', 'mine', 'rocket'],
+  weapons: ['laser', 'missile', 'shotgun', 'mine', 'rocket', 'burst'],
   maze: {
     cols: 15, rows: 10, cell: 64, width: 960, height: 640,
     // cells[row][col] = { n, e, s, w }: true means a wall on that side
@@ -157,16 +181,18 @@ keep state in closures between calls.
 {
   tick: 1,            // 1 .. 18000
   ticksLeft: 17999,
-  self:    { id, x, y, angle, cooldown, shellsLive, weapon: null | 'laser' | ..., frozen: false },
+  self:    { id, x, y, angle, cooldown, shellsLive, weapon: null | 'laser' | ..., frozen: false },  // shellsLive counts plain shells only
   tanks:   [{ id, x, y, angle, alive, weapon, frozen }, ...],  // all 9 tanks, by id, dead ones too
   enemies: [{ id, x, y, angle, alive, weapon, frozen }, ...],  // every other living tank
   enemy:   { ... } | null,                                     // convenience: the nearest living enemy
   shells: [   // bouncing projectiles from every tank
-    { kind: 'shell' | 'pellet', x, y, vx, vy, owner, mine: false, age, ttl },
+    { kind: 'shell' | 'pellet' | 'burst', x, y, vx, vy, owner, mine: false, age, ttl },
   ],
-  missiles: [{ x, y, vx, vy, angle, owner, target, age, ttl }],   // target = tank id it is chasing
-  rockets:  [{ x, y, vx, vy, owner, age }],
-  mines:    [{ id, x, y, owner, armed, armsIn }],
+  lasers:    [{ x, y, vx, vy, owner, bounces, age, ttl }],
+  missiles:  [{ x, y, vx, vy, angle, owner, target, age, ttl }],  // target = tank id it is chasing (may be its owner)
+  rockets:   [{ x, y, vx, vy, owner, age }],
+  fragments: [{ x, y, vx, vy, owner, age, ttl }],
+  mines:     [{ id, x, y, owner, armed, armsIn, ttl }],  // your own mines only
   pickups:  [{ id, type, x, y, age }],
 }
 ```

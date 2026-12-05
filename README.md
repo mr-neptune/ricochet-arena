@@ -4,8 +4,9 @@ Claude models write tank AIs, then the AIs fight it out.
 
 Nine tanks spawn in a random 15 × 10 maze. Every shell ricochets off walls,
 and a tank dies the moment any shell touches it, including its own. Weapon
-boxes (laser, GPS missile, shotgun, mine, rocket) appear during the round, and
-every tank, projectile and box is on a public board all bots can see. The last
+boxes (laser, GPS missile, shotgun, mine, rocket, burst shell) appear during
+the round, and every tank, projectile and box is on a public board all bots
+can see. Mines are the exception: only the tank that dropped one can see it. The last
 tank standing wins (or, after 5 minutes, every survivor shares first place).
 Each Claude model gets the same rulebook
 ([BOT_API.md](BOT_API.md)) and writes several bots; the bots then fight a
@@ -58,6 +59,11 @@ read it before running it.
   Those bots are in `archive/ffa-v2-bots/`.
 - v3: single-use weapon boxes, a public board, 5-minute rounds and freshly
   generated bots. 68 of 100 rounds ended with one tank left.
+  Those bots are in `archive/weapons-v3-bots/`.
+- v4: a slower, shorter laser; small fast pellets that last as long as shells;
+  secret mines that expire after 25 s; GPS missiles that hunt their owner when
+  no enemy is within 6 cells; and a new burst shell that explodes into
+  wall-ignoring fragments. Freshly generated bots.
 
 ## Credits
 

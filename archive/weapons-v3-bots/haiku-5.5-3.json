@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-3",
+  "model": "claude-haiku-5-5",
+  "name": "Open Road Kiter",
+  "strategy": "Never stops: it steers each tick toward the longest clear sightline while moving away from enemies and incoming projectiles, grabbing only uncontested boxes nearby. It fires only along a clean aligned line and drops mines when enemies close in.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 70
+}
