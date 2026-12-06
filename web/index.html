@@ -42,7 +42,7 @@
   <div class="grid2 stacked">
     <section class="card">
       <h2>Bot standings</h2>
-      <p class="note">Each round, placement earns points: last standing gets 8, first out gets 0. Tanks alive at the time limit all count as first.</p>
+      <p class="note">Each round, placement earns points: last standing gets 8, first out gets 0. Tanks still alive at the time limit take the top places, ranked by kills.</p>
       <div class="tablewrap"><table class="standings" id="standings"></table></div>
     </section>
     <section class="card">
@@ -66,6 +66,7 @@
         <li><b>💣 Mine</b> Dropped in place, armed after 1.5 s, gone after 25 s. Only its owner can see it; it blows up any tank that drives onto it, owner included.</li>
         <li><b>🚀 Rocket</b> Fast and straight, flies through walls until it leaves the map.</li>
         <li><b>🧨 Burst shell</b> A big bouncing shell. When it hits a tank or after 5 s, it explodes into 14 fragments at random speeds and angles that fly through walls.</li>
+        <li><b>☠️ Zone</b> Not a box. From 2:00 the outer ring of cells turns deadly, and one more ring closes every 30 s until only the centre 7 × 2 cells are left at 3:30. A tank whose centre is in a closed cell is destroyed.</li>
       </ul>
       <div><h3 style="margin-top:0">How tanks died</h3><div id="weapons"></div></div>
     </div>

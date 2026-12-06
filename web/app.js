@@ -19,9 +19,10 @@ const WEAPON_INFO = {
   rocket: { icon: '🚀', label: 'Rocket', color: '#7fdbca' },
   burst: { icon: '🧨', label: 'Burst shell', color: '#ff9e3d' },
 };
-const CAUSE_LABEL = { shell: 'Shell', pellet: 'Shotgun', laser: 'Laser', missile: 'GPS missile', mine: 'Mine', rocket: 'Rocket', burst: 'Burst shell', fragment: 'Burst fragment' };
+const ZONE_INFO = { icon: '☠️', label: 'Zone', color: '#ff4d6d' };
+const CAUSE_LABEL = { zone: 'Zone', shell: 'Shell', pellet: 'Shotgun', laser: 'Laser', missile: 'GPS missile', mine: 'Mine', rocket: 'Rocket', burst: 'Burst shell', fragment: 'Burst fragment' };
 // the weapon a cause of death belongs to
-const weaponOf = (cause) => WEAPON_INFO[{ pellet: 'shotgun', fragment: 'burst' }[cause] || cause];
+const weaponOf = (cause) => (cause === 'zone' ? ZONE_INFO : WEAPON_INFO[{ pellet: 'shotgun', fragment: 'burst' }[cause] || cause]);
 
 let data;
 let botById = {};
@@ -67,7 +68,10 @@ async function loadIndex() {
     `${models.map(prettyModel).join(', ')} each wrote ${per} tank AIs from the same rulebook. ` +
     `All ${data.games[0]?.bots.length ?? ''} tanks fight in every round, in a random maze where every shell ricochets and a tank can be killed by its own shot. ` +
     'Weapon boxes (laser, GPS missile, shotgun, mine, rocket, burst shell) drop at random spots and are announced to every tank. ' +
-    `The last tank standing wins; tanks still alive after ${data.constants.MAX_TICKS / data.constants.TICKS_PER_SECOND / 60} minutes share first place. These are replays of all ${data.games.length} rounds.`;
+    (data.constants.ZONE_START
+      ? `From ${data.constants.ZONE_START / data.constants.TICKS_PER_SECOND / 60} minutes a deadly zone closes in from the edges. `
+      : '') +
+    `The last tank standing wins; tanks still alive after ${data.constants.MAX_TICKS / data.constants.TICKS_PER_SECOND / 60} minutes are ranked by kills. These are replays of all ${data.games.length} rounds.`;
   $('gen').textContent = `tournament run ${new Date(data.generatedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}`;
   renderStandings();
   renderModels();
@@ -107,7 +111,7 @@ function renderStandings() {
       return `<tr><td><span class="rank">${i + 1}</span>${botCell(r.id)}</td><td>${r.avgPoints.toFixed(2)}<span class="bar"><i style="width:${(r.avgPoints / max) * 100}%;background:${botColor(r.id)}"></i></span></td><td title="${r.soleWins} as the last tank standing">${r.wins}</td><td title="${esc(Object.entries(r.killsBy || {}).map(([k, v]) => `${CAUSE_LABEL[k] || k}: ${v}`).join(', '))}">${r.kills}${fav ? ` <span class="faint">${CAUSE_LABEL[fav[0]] === 'Shell' ? '' : weaponOf(fav[0])?.icon ?? ''}</span>` : ''}</td><td>${r.selfKills}</td><td title="Weapon boxes picked up / used">${r.pickups ?? 0}/${r.specials ?? 0}</td><td>${r.avgSurvival.toFixed(0)} s</td></tr>`;
     })
     .join('');
-  $('standings').innerHTML = `<thead><tr><th>Bot</th><th title="Average placement points per round">Avg pts</th><th title="Rounds finished in first place (sole survivor or surviving to the time limit)">Wins</th><th>Kills</th><th title="Killed by its own weapon">Self</th><th title="Weapon boxes picked up / used">Boxes</th><th title="Average time alive">Alive</th></tr></thead><tbody>${rows}</tbody>`;
+  $('standings').innerHTML = `<thead><tr><th>Bot</th><th title="Average placement points per round">Avg pts</th><th title="Rounds finished in first place (last tank standing, or most kills among the survivors at the time limit)">Wins</th><th>Kills</th><th title="Killed by its own weapon">Self</th><th title="Weapon boxes picked up / used">Boxes</th><th title="Average time alive">Alive</th></tr></thead><tbody>${rows}</tbody>`;
 }
 
 function renderModels() {
@@ -178,6 +182,7 @@ const winnersOf = (g) => g.bots.filter((_, i) => g.tanks[i].place === 1);
 function resultText(g) {
   const w = winnersOf(g);
   if (!w.length) return 'No survivors';
+  if (g.reason === 'timeout') return w.length === 1 ? `${botById[w[0]].name} wins on kills` : `${w.length} tie on kills`;
   if (w.length === 1) return `${botById[w[0]].name} wins`;
   return `${w.length} survivors at time`;
 }
@@ -615,6 +620,67 @@ function drawShot(s) {
   }
 }
 
+// shrinking zone, computed from the tick exactly as the engine does
+function zoneRing(tick) {
+  const k = data.constants;
+  if (!k.ZONE_START || tick < k.ZONE_START) return 0;
+  return Math.min(k.ZONE_MAX_RING, 1 + Math.floor((tick - k.ZONE_START) / k.ZONE_STEP));
+}
+
+function drawZone() {
+  const k = data.constants;
+  if (!k.ZONE_START) return null;
+  const W = cv.width;
+  const H = cv.height;
+  const ring = zoneRing(t);
+  const band = (rg) => {
+    // the area outside the safe rectangle for `rg` rings
+    const m = rg * k.CELL;
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    ctx.rect(m, m, W - 2 * m, H - 2 * m);
+  };
+  if (ring > 0) {
+    ctx.fillStyle = 'rgba(255,40,80,.16)';
+    band(ring);
+    ctx.fill('evenodd');
+    const m = ring * k.CELL;
+    ctx.strokeStyle = 'rgba(255,77,109,.85)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(m, m, W - 2 * m, H - 2 * m);
+  }
+  // warn during the 10 s before the next ring closes
+  if (ring < k.ZONE_MAX_RING) {
+    const nextAt = ring === 0 ? k.ZONE_START : k.ZONE_START + ring * k.ZONE_STEP;
+    const left = nextAt - t;
+    if (left > 0 && left <= 600) {
+      const m = (ring + 1) * k.CELL;
+      const blink = 0.35 + 0.35 * Math.abs(Math.sin(t / 10));
+      ctx.fillStyle = `rgba(255,170,60,${0.12 * blink})`;
+      band(ring + 1);
+      ctx.fill('evenodd');
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = `rgba(255,170,60,${blink + 0.2})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(m, m, W - 2 * m, H - 2 * m);
+      ctx.setLineDash([]);
+      return `☠️ Zone closing in ${Math.ceil(left / 60)} s`;
+    }
+  }
+  return null;
+}
+
+function drawZoneWarning(text) {
+  const W = cv.width;
+  ctx.font = '700 14px ui-sans-serif, system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(7,11,31,.8)';
+  ctx.fillRect(W / 2 - 96, 6, 192, 22);
+  ctx.fillStyle = '#ffb04d';
+  ctx.fillText(text, W / 2, 22);
+  ctx.textAlign = 'start';
+}
+
 function draw() {
   const W = cv.width;
   const H = cv.height;
@@ -633,6 +699,7 @@ function draw() {
   }
   ctx.stroke();
   if (!current) return;
+  const zoneWarning = drawZone();
   ctx.fillStyle = '#c9d0f5';
   ctx.shadowColor = 'rgba(143,211,255,.35)';
   ctx.shadowBlur = 6;
@@ -684,6 +751,7 @@ function draw() {
   for (const s of f.shots) drawShot(s);
   drawEffects();
   if ($('labels').checked) f.tanks.forEach((tk, i) => tk.alive && drawLabel(tk, i));
+  if (zoneWarning) drawZoneWarning(zoneWarning);
   $('scrub').value = t;
   $('clock').textContent = `${(t / 60).toFixed(1)} s`;
   updateRoster();
@@ -694,7 +762,11 @@ function showBanner() {
   const w = winnersOf(g);
   let title;
   let sub;
-  if (w.length === 1) {
+  const alive = g.bots.filter((_, i) => g.tanks[i].diedAt === null);
+  if (g.reason === 'timeout' && alive.length > 1) {
+    title = w.length === 1 ? `${botById[w[0]].name} wins on kills` : `${w.map((id) => botById[id].name).join(' & ')} tie on kills`;
+    sub = `time limit · ${alive.length} survivors: ${alive.map((id) => `${botById[id].name} (${g.tanks[g.bots.indexOf(id)].kills})`).join(', ')}`;
+  } else if (w.length === 1) {
     const b = botById[w[0]];
     title = `${b.name} wins`;
     sub = `${prettyModel(b.model)} · last tank standing after ${(g.ticks / 60).toFixed(1)} s`;
