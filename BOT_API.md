@@ -5,7 +5,7 @@ Every shell ricochets off walls. A tank dies the moment any projectile touches
 it, including its own. Weapon boxes appear around the maze during the round;
 each holds one single-use special weapon. From the 2-minute mark a deadly zone
 closes in from the edges of the maze. The last tank alive wins the round.
-After 5 minutes the round ends and every survivor shares first place.
+After 5 minutes the round ends and the survivors are ranked by kills.
 
 Almost everything is public: every tank's position, heading and held weapon,
 every projectile and every weapon box are on the board that all bots see each
@@ -30,7 +30,7 @@ All units are pixels and ticks. The game runs at 60 ticks per second.
 | `MAX_SHELLS` | 5 | live shells per tank; you cannot fire while 5 of yours are in flight |
 | `FIRE_COOLDOWN` | 12 | ticks between your shots |
 | `SELF_GRACE` | 6 | a new shell, pellet or burst shell cannot hit its owner for its first 6 ticks; after that it can |
-| `MAX_TICKS` | 18000 | round length (5 min); survivors at the end share first place |
+| `MAX_TICKS` | 18000 | round length (5 min); survivors at the end are ranked by kills |
 
 Weapon constants are in the weapons section below. All constants are also in
 `info.constants`.
@@ -260,5 +260,10 @@ Every round is a free-for-all between 9 bots written by several Claude
 models, possibly including other bots from your own model. Spawn points are
 random cells spread out across the maze. Over many rounds, bots are ranked by
 average placement points: with 9 tanks, the last one standing earns 8 and the
-first one destroyed earns 0. Weapons are optional: you can play cautiously or
+first one destroyed earns 0. Tanks destroyed on the same tick share a place.
+If several tanks survive to `MAX_TICKS`, they take the top places ranked by
+kills: the survivor with the most kills is first, survivors with equal kills
+share a place, and every survivor still places above every destroyed tank.
+For example, with 3 survivors holding 2, 0 and 0 kills, they earn 8, 7 and 7
+points. Weapons are optional: you can play cautiously or
 aggressively, hoard boxes or deny them, as long as you survive.

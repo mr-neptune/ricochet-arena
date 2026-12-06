@@ -321,7 +321,8 @@ const cellOf = (x, y) => [
  * or time runs out.
  *
  * Returns { ticks, reason, frames, events, tanks: [{ diedAt, place, kills, killedBy, cause, selfKill, shots, specials, errors }] }.
- * place: 1 = sole survivor; survivors at the time limit share place 1;
+ * place: 1 = sole survivor; survivors at the time limit are ranked above every
+ * destroyed tank by kills (more kills = better place, equal kills share a place);
  * tanks that die on the same tick share a place.
  *
  * frames are recorded every `recordEvery` ticks and on every tick with a death:
@@ -782,6 +783,8 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
       break;
     }
   }
-  for (const t of tanks) if (t.alive) out[t.id].place = 1;
+  // survivors at the time limit: ranked by kills
+  const survivors = tanks.filter((t) => t.alive);
+  for (const t of survivors) out[t.id].place = 1 + survivors.filter((o) => out[o.id].kills > out[t.id].kills).length;
   return { ticks: Math.min(tick, C.MAX_TICKS), reason, frames, events, tanks: out };
 }
