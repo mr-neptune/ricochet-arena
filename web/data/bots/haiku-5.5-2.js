@@ -1,228 +1,288 @@
 // Dead-End Turtle by claude-haiku-5-5
-// Parks in dead-end corridors and fires at predicted-lead targets along clear lines of sight, rather than dodging or chasing. It loots boxes only when no enemy is within 260 px and drops mines on the way to its hideout.
+// Camp in a dead-end cell far from enemies and fire only at targets with a clear line of sight, dodging incoming projectiles by sidestepping. Hoard weapons, use them only at close, certain range, and lay one mine at the cell being left when relocating.
 function makeBot(info) {
-  const K = info.constants;
+  const C = info.constants;
   const COLS = info.maze.cols, ROWS = info.maze.rows, CELL = info.maze.cell;
-  const CELLS = info.maze.cells;
-  const WALLS = info.maze.walls;
   const N = COLS * ROWS;
-  const DR = [-1, 0, 1, 0], DC = [0, 1, 0, -1];
-  const DIRA = [-Math.PI / 2, 0, Math.PI / 2, Math.PI];
-  const SHELL_V = K.SHELL_SPEED || 3.2;
-  const LASER_V = K.LASER_SPEED || 8;
-  const BURST_V = K.BURST_SPEED || 2.8;
-  const ROCKET_V = K.ROCKET_SPEED || 5;
+  const cells = info.maze.cells;
+  const walls = info.maze.walls;
 
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const nrm = (a) => {
-    while (a > Math.PI) a -= 2 * Math.PI;
-    while (a <= -Math.PI) a += 2 * Math.PI;
-    return a;
-  };
-
-  function canGo(r, c, d) {
-    const k = CELLS[r][c];
-    if (d === 0) return r > 0 && !k.n;
-    if (d === 1) return c < COLS - 1 && !k.e;
-    if (d === 2) return r < ROWS - 1 && !k.s;
-    return c > 0 && !k.w;
+  const adj = [];
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const w = cells[r][c], i = r * COLS + c, list = [];
+    if (!w.n && r > 0) list.push(i - COLS);
+    if (!w.e && c < COLS - 1) list.push(i + 1);
+    if (!w.s && r < ROWS - 1) list.push(i + COLS);
+    if (!w.w && c > 0) list.push(i - 1);
+    adj[i] = list;
   }
-  function exits(r, c) {
-    const out = [];
-    for (let d = 0; d < 4; d++) if (canGo(r, c, d)) out.push(d);
-    return out;
-  }
+  const deg = adj.map(a => a.length);
+  const minDeg = Math.min(...deg);
+  const cand = [];
+  for (let i = 0; i < N; i++) if (deg[i] === minDeg) cand.push(i);
 
-  const isDead = new Uint8Array(N);
-  for (let r = 0; r < ROWS; r++)
-    for (let c = 0; c < COLS; c++)
-      if (exits(r, c).length === 1) isDead[r * COLS + c] = 1;
-
-  function cellId(x, y) {
-    const r = clamp(Math.floor(y / CELL), 0, ROWS - 1);
-    const c = clamp(Math.floor(x / CELL), 0, COLS - 1);
-    return r * COLS + c;
-  }
-  function ctr(id) {
-    return { x: (id % COLS + 0.5) * CELL, y: (Math.floor(id / COLS) + 0.5) * CELL };
-  }
-
-  // Liang-Barsky segment vs axis-aligned rectangle
-  function segHitsRect(x1, y1, x2, y2, w) {
-    const dx = x2 - x1, dy = y2 - y1;
-    const p = [-dx, dx, -dy, dy];
-    const q = [x1 - w.x, w.x + w.w - x1, y1 - w.y, w.y + w.h - y1];
-    let t0 = 0, t1 = 1;
-    for (let i = 0; i < 4; i++) {
-      if (p[i] === 0) {
-        if (q[i] < 0) return false;
-      } else {
-        const t = q[i] / p[i];
-        if (p[i] < 0) {
-          if (t > t1) return false;
-          if (t > t0) t0 = t;
-        } else {
-          if (t < t0) return false;
-          if (t < t1) t1 = t;
+  function bfs(src, blocked) {
+    const dist = new Array(N).fill(-1), par = new Array(N).fill(-1);
+    dist[src] = 0;
+    const q = [src];
+    for (let k = 0; k < q.length; k++) {
+      const u = q[k];
+      for (const v of adj[u]) {
+        if (dist[v] < 0 && !(blocked && blocked[v])) {
+          dist[v] = dist[u] + 1; par[v] = u; q.push(v);
         }
       }
+    }
+    return { dist, par };
+  }
+  const ALL = [];
+  for (let s = 0; s < N; s++) ALL.push(bfs(s, null).dist);
+
+  function pathTo(src, dst, blocked) {
+    if (src === dst) return [];
+    const { dist, par } = bfs(src, blocked);
+    if (dist[dst] < 0) return null;
+    const p = [];
+    let c = dst;
+    while (c !== src) { p.push(c); c = par[c]; }
+    return p.reverse();
+  }
+
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const cellOf = (x, y) =>
+    clamp(Math.floor(y / CELL), 0, ROWS - 1) * COLS + clamp(Math.floor(x / CELL), 0, COLS - 1);
+  const cx = i => (i % COLS + 0.5) * CELL;
+  const cy = i => (Math.floor(i / COLS) + 0.5) * CELL;
+  const ad = (a, b) => {
+    let d = a - b;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    return d;
+  };
+  const PAD = 0.5;
+  const inWall = (x, y) => {
+    for (const w of walls) {
+      if (x >= w.x - PAD && x <= w.x + w.w + PAD && y >= w.y - PAD && y <= w.y + w.h + PAD) return true;
+    }
+    return false;
+  };
+  function clear(x1, y1, x2, y2) {
+    const n = Math.max(1, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 4));
+    for (let i = 1; i < n; i++) {
+      if (inWall(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n)) return false;
     }
     return true;
   }
-  function segBlocked(x1, y1, x2, y2) {
-    for (const w of WALLS) if (segHitsRect(x1, y1, x2, y2, w)) return true;
-    return false;
-  }
-
-  // BFS over cells; returns first step cell and goal cell, or null
-  function bfs(startId, goalFn, blocked) {
-    const prev = new Int32Array(N).fill(-2);
-    const q = new Int32Array(N);
-    let h = 0, t = 0;
-    q[t++] = startId;
-    prev[startId] = -1;
-    let goal = -1;
-    while (h < t) {
-      const cur = q[h++];
-      if (cur !== startId && goalFn(cur)) { goal = cur; break; }
-      const r = (cur / COLS) | 0, c = cur % COLS;
-      for (let d = 0; d < 4; d++) {
-        if (!canGo(r, c, d)) continue;
-        const nid = (r + DR[d]) * COLS + (c + DC[d]);
-        if (prev[nid] !== -2 || (blocked && blocked.has(nid))) continue;
-        prev[nid] = cur;
-        q[t++] = nid;
+  // Bouncing laser: returns id of first target hit, or -1.
+  function laserHit(x, y, ang, targets) {
+    let dx = Math.cos(ang), dy = Math.sin(ang), px = x, py = y, len = 0, bounces = 0;
+    while (len < C.LASER_RANGE) {
+      const nx = px + dx * 2, ny = py + dy * 2;
+      len += 2;
+      for (const t of targets) if (Math.hypot(t.x - nx, t.y - ny) < C.TANK_R) return t.id;
+      if (inWall(nx, ny)) {
+        if (++bounces > C.LASER_BOUNCES) return -1;
+        const hx = inWall(nx, py), hy = inWall(px, ny);
+        if (hx) dx = -dx;
+        if (hy) dy = -dy;
+        if (!hx && !hy) { dx = -dx; dy = -dy; }
+      } else {
+        px = nx; py = ny;
       }
     }
-    if (goal < 0) return null;
-    let cur = goal;
-    while (prev[cur] !== startId) cur = prev[cur];
-    return { first: cur, goal };
+    return -1;
   }
-
-  // Aim point using a constant-velocity lead estimate
-  function aimAt(e, vel, v, s) {
-    let x = e.x, y = e.y;
-    let d = Math.hypot(x - s.x, y - s.y);
-    for (let i = 0; i < 2; i++) {
-      const t = d / v;
-      x = clamp(e.x + vel.vx * t, 12, 948);
-      y = clamp(e.y + vel.vy * t, 12, 628);
-      d = Math.hypot(x - s.x, y - s.y);
+  // Linear predictive dodge: returns a point to steer to, or null.
+  function dodgeTarget(me, obs) {
+    const items = [];
+    for (const s of obs.shells) {
+      if (s.owner === me.id && s.age < C.SELF_GRACE) continue;
+      const R = (s.kind === 'burst' ? C.BURST_R : s.kind === 'pellet' ? C.PELLET_R : C.SHELL_R) + C.TANK_R + 8;
+      items.push([s.x, s.y, s.vx, s.vy, R]);
     }
-    return { x, y, d };
+    for (const m of obs.missiles) {
+      if (m.owner === me.id) continue;
+      items.push([m.x, m.y, m.vx, m.vy, C.MISSILE_R + C.TANK_R + 10]);
+    }
+    for (const r of obs.rockets) {
+      if (r.owner === me.id && r.age < C.ROCKET_GRACE) continue;
+      items.push([r.x, r.y, r.vx, r.vy, C.ROCKET_R + C.TANK_R + 8]);
+    }
+    for (const f of obs.fragments) {
+      items.push([f.x, f.y, f.vx, f.vy, C.FRAG_R + C.TANK_R + 8]);
+    }
+    let best = null, bestT = 1e9;
+    for (const [x, y, vx, vy, R] of items) {
+      const vv = vx * vx + vy * vy;
+      if (vv < 1e-6) continue;
+      const px = me.x - x, py = me.y - y;
+      const t = -(px * vx + py * vy) / vv;
+      if (t < 0 || t > 25) continue;
+      const rx = px - vx * t, ry = py - vy * t;
+      const d = Math.hypot(rx, ry);
+      if (d < R && t < bestT) { bestT = t; best = { rx, ry, d, vx, vy }; }
+    }
+    if (!best) return null;
+    let ux, uy;
+    if (best.d > 0.5) {
+      ux = best.rx / best.d; uy = best.ry / best.d;
+    } else {
+      ux = -best.vy; uy = best.vx;
+      const n = Math.hypot(ux, uy) || 1;
+      ux /= n; uy /= n;
+    }
+    return { x: me.x + ux * 22, y: me.y + uy * 22 };
+  }
+  function steer(me, tx, ty, urgent) {
+    const d = ad(Math.atan2(ty - me.y, tx - me.x), me.angle);
+    const dist = Math.hypot(tx - me.x, ty - me.y);
+    let move;
+    if (Math.abs(d) < 0.35) move = 1;
+    else if (Math.abs(d) < 1.2) move = urgent ? 1 : 0.2;
+    else move = urgent ? 0.3 : 0;
+    if (dist < 4) move = 0;
+    return { move, turn: clamp(d * 4, -1, 1), fire: false, special: false };
+  }
+  // Pick a dead end far from enemies (by path distance), near us if tied.
+  function chooseLair(me, enemies, blocked) {
+    const here = cellOf(me.x, me.y);
+    let best = -1, bestS = -1e9;
+    for (const c of cand) {
+      if (blocked[c]) continue;
+      let m = 30;
+      for (const e of enemies) {
+        const d = ALL[cellOf(e.x, e.y)][c];
+        if (d >= 0 && d < m) m = d;
+      }
+      const dh = ALL[here][c];
+      const s = Math.min(m, 12) * 2 - Math.max(dh, 0) * 0.25;
+      if (s > bestS) { bestS = s; best = c; }
+    }
+    return best;
   }
 
-  const lastPos = {};
-  let hide = -1;
+  let lair = -1, path = [], boxGoal = null, pendingMine = false, T = 0;
 
   return {
     tick(obs) {
-      const act = { move: 0, turn: 0, fire: false, special: false };
-      const s = obs.self;
-      if (!s || s.frozen) return act;
-      const me = cellId(s.x, s.y);
-      const myR = (me / COLS) | 0, myC = me % COLS;
+      T++;
+      const me = obs.self;
+      const idle = { move: 0, turn: 0, fire: false, special: false };
+      if (me.frozen) return idle;
 
-      // Enemy velocity estimates (per tick)
-      const vel = {};
-      for (const e of obs.enemies) {
-        const p = lastPos[e.id];
-        vel[e.id] = p ? { vx: e.x - p.x, vy: e.y - p.y } : { vx: 0, vy: 0 };
-        lastPos[e.id] = { x: e.x, y: e.y };
+      const here = cellOf(me.x, me.y);
+      const enemies = obs.enemies.filter(e => e.alive);
+      const blocked = new Array(N).fill(false);
+      for (const m of obs.mines) blocked[cellOf(m.x, m.y)] = true;
+
+      if (lair < 0) lair = chooseLair(me, enemies, blocked);
+      const dodge = dodgeTarget(me, obs);
+
+      // nearest visible enemy
+      let tgt = null, tgtD = 1e9;
+      for (const e of enemies) {
+        const d = Math.hypot(e.x - me.x, e.y - me.y);
+        if (d < 480 && d < tgtD && clear(me.x, me.y, e.x, e.y)) { tgt = e; tgtD = d; }
       }
+      const aimAng = tgt ? Math.atan2(tgt.y - me.y, tgt.x - me.x) : me.angle;
+      const aligned = (a, tol) => Math.abs(ad(a, me.angle)) < tol;
 
-      let tgt = null, dist = Infinity;
-      for (const e of obs.enemies) {
-        const d = Math.hypot(e.x - s.x, e.y - s.y);
-        if (d < dist) { dist = d; tgt = e; }
-      }
-      const threat = tgt !== null && dist < 260;
-
-      // Cells holding any of my mines are off-limits for walking
-      const blocked = new Set();
-      for (const m of obs.mines) blocked.add(cellId(m.x, m.y));
-      blocked.delete(me);
-
-      let step = -1, staying = false;
-
-      // 1. Loot boxes only when no enemy is close and I'm empty-handed
-      if (!s.weapon && !threat && obs.pickups.length) {
-        const pk = new Set(obs.pickups.map((p) => cellId(p.x, p.y)));
-        const r = bfs(me, (id) => pk.has(id), blocked);
-        if (r) step = r.first;
-      }
-
-      // 2. Otherwise go to / sit in a dead end
-      if (step < 0) {
-        if (isDead[me]) {
-          staying = true;
-          hide = me;
-        } else {
-          let r = null;
-          if (hide >= 0 && isDead[hide] && !blocked.has(hide)) {
-            r = bfs(me, (id) => id === hide, blocked);
+      // weapon box hunting: only short, safe trips when unarmed
+      if (boxGoal !== null) {
+        const still = obs.pickups.some(p => p.id === boxGoal);
+        const threatened = enemies.some(e => {
+          const ed = ALL[cellOf(e.x, e.y)][here];
+          return ed >= 0 && ed <= 3;
+        });
+        if (!still || me.weapon || threatened) { boxGoal = null; path = []; }
+      } else if (!me.weapon && !dodge && !path.length) {
+        for (const p of obs.pickups) {
+          const pc = cellOf(p.x, p.y);
+          const d = ALL[here][pc];
+          if (d < 1 || d > 6) continue;
+          let safe = true;
+          for (const e of enemies) {
+            const ed = ALL[cellOf(e.x, e.y)][pc];
+            if (ed >= 0 && ed <= d + 2) { safe = false; break; }
           }
-          if (!r) r = bfs(me, (id) => isDead[id] === 1, blocked);
-          if (r) { hide = r.goal; step = r.first; }
-          else hide = -1;
+          if (!safe) continue;
+          const pth = pathTo(here, pc, blocked);
+          if (pth) { path = pth; boxGoal = p.id; break; }
         }
       }
 
-      // Shot solutions against the nearest enemy
-      let S = null;
-      const shot = (speed) => {
-        const a = aimAt(tgt, vel[tgt.id], speed, s);
-        const clear = !segBlocked(s.x, s.y, a.x, a.y);
-        const diff = Math.abs(nrm(Math.atan2(a.y - s.y, a.x - s.x) - s.angle));
-        return { x: a.x, y: a.y, d: a.d, clear, diff };
-      };
-      if (tgt) S = shot(SHELL_V);
-
-      // Facing / steering
-      let desired;
-      if (staying) {
-        const ex = exits(myR, myC);
-        const corridor = ex.length ? DIRA[ex[0]] : s.angle;
-        if (tgt && S.clear && S.d < 620) {
-          desired = Math.atan2(S.y - s.y, S.x - s.x);
-        } else {
-          desired = corridor;
+      // return home / relocate
+      if (boxGoal === null && !path.length && here !== lair) {
+        path = pathTo(here, lair, blocked) || [];
+      }
+      if (boxGoal === null && !path.length && here === lair && T % 150 === 0) {
+        const nl = chooseLair(me, enemies, blocked);
+        if (nl >= 0 && nl !== lair) {
+          lair = nl;
+          if (me.weapon === 'mine') pendingMine = true;
+          path = pathTo(here, lair, blocked) || [];
         }
-      } else if (step >= 0) {
-        const c = ctr(step);
-        desired = Math.atan2(c.y - s.y, c.x - s.x);
+      }
+
+      // advance along path
+      if (path.length) {
+        const nc = path[0];
+        if (Math.hypot(cx(nc) - me.x, cy(nc) - me.y) < 5) path.shift();
+      }
+
+      let act;
+      if (dodge) {
+        act = steer(me, dodge.x, dodge.y, true);
+      } else if (path.length) {
+        act = steer(me, cx(path[0]), cy(path[0]), false);
+      } else if (tgt) {
+        act = { move: 0, turn: clamp(ad(aimAng, me.angle) * 4, -1, 1), fire: false, special: false };
       } else {
-        desired = tgt ? Math.atan2(tgt.y - s.y, tgt.x - s.x) : s.angle;
+        const ex = adj[lair] && adj[lair].length ? adj[lair][0] : null;
+        const face = ex !== null ? Math.atan2(cy(ex) - me.y, cx(ex) - me.x) : me.angle;
+        act = { move: 0, turn: clamp(ad(face, me.angle) * 4, -1, 1), fire: false, special: false };
       }
-      const dA = nrm(desired - s.angle);
-      act.turn = clamp(dA * 8, -1, 1);
-      act.move = !staying && step >= 0 && Math.abs(dA) < 0.6 ? 1 : 0;
 
-      // Shell fire: lead-aimed, clear line, aligned
-      if (tgt) {
-        if (s.cooldown <= 0 && s.shellsLive < 5 && S.clear && S.diff < 0.05 && S.d < 620) {
-          act.fire = true;
-        }
+      // drop a mine on the cell we are leaving when relocating
+      if (pendingMine && me.weapon === 'mine' && path.length) {
+        act.special = true;
+        pendingMine = false;
+      }
 
-        // Special weapon usage
-        const w = s.weapon;
-        if (w === 'laser') {
-          const L = shot(LASER_V);
-          if (L.clear && L.diff < 0.03 && L.d < 700) act.special = true;
-        } else if (w === 'burst') {
-          const B = shot(BURST_V);
-          if (B.clear && B.diff < 0.04 && B.d < 350) act.special = true;
-        } else if (w === 'rocket') {
-          const R = shot(ROCKET_V);
-          if (R.diff < 0.04 && R.d < 450) act.special = true;
-        } else if (w === 'shotgun') {
-          if (S.clear && S.diff < 0.2 && S.d < 170) act.special = true;
-        } else if (w === 'missile') {
-          if (S.clear && S.diff < 0.1 && S.d < 240) act.special = true;
-        } else if (w === 'mine') {
-          // Never drop a mine on my own hideout; drop while moving away
-          if (!isDead[me] && dist < 220) act.special = true;
+      // shells: only on a clear, aligned shot
+      if (tgt && me.cooldown === 0 && me.shellsLive < 5 && aligned(aimAng, 0.05) && tgtD < 420) {
+        act.fire = true;
+      }
+
+      // special weapons: strict conditions, otherwise hoard
+      if (me.weapon) {
+        switch (me.weapon) {
+          case 'laser': {
+            const mx = me.x + Math.cos(me.angle) * (C.TANK_R + 2);
+            const my = me.y + Math.sin(me.angle) * (C.TANK_R + 2);
+            if (laserHit(mx, my, me.angle, enemies) >= 0) act.special = true;
+            break;
+          }
+          case 'shotgun':
+            if (tgt && tgtD < 260 && aligned(aimAng, 0.25)) act.special = true;
+            break;
+          case 'rocket':
+            for (const e of enemies) {
+              const d = Math.hypot(e.x - me.x, e.y - me.y);
+              if (d < 500 && Math.abs(ad(Math.atan2(e.y - me.y, e.x - me.x), me.angle)) < 0.04) {
+                act.special = true;
+                break;
+              }
+            }
+            break;
+          case 'burst':
+            if (tgt && tgtD < 300 && aligned(aimAng, 0.08)) act.special = true;
+            break;
+          case 'missile':
+            if (tgt && ALL[here][cellOf(tgt.x, tgt.y)] <= 4 && tgtD < 200 && aligned(aimAng, 0.3)) {
+              act.special = true;
+            }
+            break;
         }
       }
 

@@ -288,7 +288,7 @@ function setPlaying(p) {
 
 // frame layout: [tick, (x*2, y*2, angle*100, alive, weapon, frozen) per tank,
 //                nProjectiles, (id, owner, kind, x*2, y*2) per projectile]
-// kind: 0 shell, 1 pellet, 2 missile, 3 rocket, 4 laser, 5 burst shell, 6 fragment
+// kind: 0 shell, 1 pellet, 2 missile, 3 rocket, 5 burst shell, 6 fragment
 const WEAPON_BY_CODE = [null, 'laser', 'missile', 'shotgun', 'mine', 'rocket', 'burst'];
 function frameAt(tick) {
   const fr = current.frames;
@@ -392,6 +392,7 @@ function drawLabel(tk, i) {
 function prepareReplay(replay) {
   const boxes = new Map();
   const mines = new Map();
+  const lasers = [];
   const blasts = [];
   for (const e of replay.events) {
     if (e.type === 'spawn') boxes.set(e.id, { ...e, until: Infinity });
@@ -402,8 +403,9 @@ function prepareReplay(replay) {
       blasts.push({ tick: e.tick, x: e.x, y: e.y, r: 34, color: '#c792ea' });
     } else if (e.type === 'crash') blasts.push({ tick: e.tick, x: e.x, y: e.y, r: 16, color: '#ffd166' });
     else if (e.type === 'burst') blasts.push({ tick: e.tick, x: e.x, y: e.y, r: 40, color: '#ff9e3d' });
+    else if (e.type === 'laser') lasers.push(e);
   }
-  return { boxes: [...boxes.values()], mines: [...mines.values()], blasts };
+  return { boxes: [...boxes.values()], mines: [...mines.values()], lasers, blasts };
 }
 
 function drawWorld() {
@@ -478,6 +480,24 @@ function drawWorld() {
 
 function drawEffects() {
   const W = current.extra;
+  for (const l of W.lasers) {
+    const age = t - l.tick;
+    if (age < 0 || age > 24) continue;
+    ctx.save();
+    ctx.globalAlpha = 1 - age / 24;
+    ctx.strokeStyle = '#ff5d73';
+    ctx.shadowColor = '#ff5d73';
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    l.points.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.shadowBlur = 0;
+    ctx.stroke();
+    ctx.restore();
+  }
   for (const b of W.blasts) {
     const age = t - b.tick;
     if (age < 0 || age > 30) continue;
@@ -553,25 +573,6 @@ function drawShot(s) {
     ctx.fill();
     ctx.fillStyle = c;
     ctx.fillRect(-7, -6, 4, 12);
-    ctx.restore();
-  } else if (s.kind === 4) {
-    // laser bolt
-    ctx.save();
-    ctx.translate(s.x, s.y);
-    ctx.rotate(s.dir);
-    ctx.shadowColor = '#ff5d73';
-    ctx.shadowBlur = 14;
-    ctx.strokeStyle = '#ff5d73';
-    ctx.lineCap = 'round';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(-22, 0);
-    ctx.lineTo(3, 0);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
     ctx.restore();
   } else if (s.kind === 5) {
     // burst shell: big glowing ball with a pulsing ring

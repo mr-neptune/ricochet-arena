@@ -1,9 +1,9 @@
 {
   "id": "haiku-5.5-1",
   "model": "claude-haiku-5-5",
-  "name": "Dodge Hunter",
-  "strategy": "Each tick it sums escape vectors from every projectile whose straight-line path passes near the tank, and it steers out of their lines before anything else. Otherwise it leads and aims at the nearest enemy, fires shells along clear lines of sight, saves lasers, shotguns, rockets and bursts for close aligned shots, drops mines when an enemy chases from behind, and collects boxes when no enemy is close.",
+  "name": "Hunter Warden",
+  "strategy": "Dodges incoming shells, missiles, and rockets by sidestepping their flight lines, then hunts the nearest enemy at mid range, firing when aligned with a clear line of sight. Weapons are fired when their range and aim suit the target, and an unarmed tank detours for nearby boxes when no enemy is close.",
   "repaired": false,
   "problems": [],
-  "seconds": 507
+  "seconds": 55
 }

@@ -25,15 +25,14 @@ export const C = Object.freeze({
   MAX_PICKUPS: 4, // boxes on the map at once
   PICKUP_R: 8, // a tank collects a box when centres are within TANK_R + PICKUP_R
   PICKUP_CLEARANCE: 128, // boxes spawn at least this far from every living tank
-  // laser: a very fast beam that mirrors off walls
-  LASER_SPEED: 8, // px per tick
-  LASER_RANGE: 720, // px of travel (90 ticks)
-  LASER_BOUNCES: 3, // it stops at the next wall after this many bounces
-  LASER_R: 1.5,
+  // laser: instant beam that mirrors off walls
+  LASER_RANGE: 480, // px of beam
+  LASER_BOUNCES: 3,
   // GPS missile: guided through the maze; its owner is frozen while it flies
-  MISSILE_SPEED: 2.4,
+  MISSILE_SPEED_MIN: 2.08, // each missile gets a random speed in [min, max]: 1.3-1.5x TANK_SPEED
+  MISSILE_SPEED_MAX: 2.4,
   MISSILE_TURN: 0.12, // radians per tick
-  MISSILE_LIFE: 720,
+  MISSILE_LIFE: 480, // 8 s
   MISSILE_R: 4,
   MISSILE_GRACE: 45, // ticks before it can hit its owner
   MISSILE_SEEK: 6, // maze steps; with no enemy this close the missile hunts its owner
@@ -282,7 +281,7 @@ export function mazeInfo(arena) {
   };
 }
 
-const KIND = { shell: 0, pellet: 1, missile: 2, rocket: 3, laser: 4, burst: 5, fragment: 6 };
+const KIND = { shell: 0, pellet: 1, missile: 2, rocket: 3, burst: 5, fragment: 6 }; // 4 was the travelling laser
 const wrapAngle = (a) => {
   while (a > Math.PI) a -= 2 * Math.PI;
   while (a <= -Math.PI) a += 2 * Math.PI;
@@ -306,14 +305,14 @@ const cellOf = (x, y) => [
  * [tick, (x*2, y*2, angle*100, alive, weaponCode, frozen) per tank,
  *  projectileCount, (id, owner, kind, x*2, y*2) per projectile]
  * weaponCode: 0 none, else 1 + index in WEAPONS.
- * kind: 0 shell, 1 pellet, 2 missile, 3 rocket, 4 laser, 5 burst shell, 6 fragment.
+ * kind: 0 shell, 1 pellet, 2 missile, 3 rocket, 5 burst shell, 6 fragment (4 is unused).
  * events carry spawns, pickups, lasers, mines and hits for the viewer.
  */
 export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
   const { walls, cells } = arena;
   const n = controllers.length;
   const rand = rng((arena.seed ?? 1) * 7919 + 17); // weapon-box schedule, independent of the bots
-  const fragRand = rng((arena.seed ?? 1) * 104729 + 3); // burst-shell fragments
+  const fxRand = rng((arena.seed ?? 1) * 104729 + 3); // burst fragments and missile speeds
   const tanks = arena.spawns.slice(0, n).map((s, i) => ({ id: i, x: s.x, y: s.y, angle: s.angle, cooldown: 0, alive: true, weapon: null }));
   const out = tanks.map(() => ({ diedAt: null, place: null, kills: 0, killedBy: null, cause: null, selfKill: false, shots: 0, pickups: 0, specials: 0, errors: 0 }));
   let projectiles = []; // shells, pellets, missiles, rockets
@@ -369,6 +368,50 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
     }
   }
 
+  // laser: march along the beam in 2 px steps, mirroring off walls like a shell
+  function fireLaser(t, i) {
+    let dx = Math.cos(t.angle);
+    let dy = Math.sin(t.angle);
+    let x = t.x + dx * (C.TANK_R + 2);
+    let y = t.y + dy * (C.TANK_R + 2);
+    if (hitsAnyWall(x, y, 0.5, walls)) {
+      x = t.x;
+      y = t.y;
+    }
+    const points = [[x, y]];
+    let bounces = 0;
+    const STEP = 2;
+    for (let travelled = 0; travelled < C.LASER_RANGE; travelled += STEP) {
+      x += dx * STEP;
+      if (hitsAnyWall(x, y, 0.5, walls)) {
+        x -= dx * STEP;
+        dx = -dx;
+        bounces++;
+        points.push([x, y]);
+      }
+      y += dy * STEP;
+      if (hitsAnyWall(x, y, 0.5, walls)) {
+        y -= dy * STEP;
+        dy = -dy;
+        bounces++;
+        points.push([x, y]);
+      }
+      if (bounces > C.LASER_BOUNCES) break;
+      for (const o of tanks) {
+        if (!o.alive || dead.includes(o.id)) continue;
+        if (o.id === i && bounces === 0) continue;
+        if (Math.hypot(o.x - x, o.y - y) < C.TANK_R) {
+          points.push([x, y]);
+          events.push({ tick, type: 'laser', owner: i, points: points.map(([a, b]) => [Math.round(a), Math.round(b)]) });
+          kill(o.id, i, 'laser');
+          return;
+        }
+      }
+    }
+    points.push([x, y]);
+    events.push({ tick, type: 'laser', owner: i, points: points.map(([a, b]) => [Math.round(a), Math.round(b)]) });
+  }
+
   // nearest living enemy of `owner` by maze steps from (x, y): { id, steps } or null
   function nearestByMaze(owner, x, y) {
     const [r, c] = cellOf(x, y);
@@ -420,8 +463,8 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
     const want = Math.atan2(ay - m.y, ax - m.x);
     const diff = wrapAngle(want - m.angle);
     m.angle = wrapAngle(m.angle + Math.max(-C.MISSILE_TURN, Math.min(C.MISSILE_TURN, diff)));
-    m.vx = Math.cos(m.angle) * C.MISSILE_SPEED;
-    m.vy = Math.sin(m.angle) * C.MISSILE_SPEED;
+    m.vx = Math.cos(m.angle) * m.speed;
+    m.vy = Math.sin(m.angle) * m.speed;
   }
 
   function useSpecial(t, i) {
@@ -431,15 +474,8 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
     const dx = Math.cos(t.angle);
     const dy = Math.sin(t.angle);
     events.push({ tick, type: 'use', tank: i, weapon: w });
-    if (w === 'laser') {
-      let x = t.x + dx * (C.TANK_R + C.LASER_R + 1);
-      let y = t.y + dy * (C.TANK_R + C.LASER_R + 1);
-      if (hitsAnyWall(x, y, C.LASER_R, walls)) {
-        x = t.x;
-        y = t.y;
-      }
-      projectiles.push({ id: nextId++, kind: 'laser', owner: i, x, y, vx: dx * C.LASER_SPEED, vy: dy * C.LASER_SPEED, age: 0, r: C.LASER_R, life: Math.ceil(C.LASER_RANGE / C.LASER_SPEED), grace: 0, bounces: 0 });
-    } else if (w === 'burst') {
+    if (w === 'laser') fireLaser(t, i);
+    else if (w === 'burst') {
       let x = t.x + dx * (C.TANK_R + C.BURST_R + 1);
       let y = t.y + dy * (C.TANK_R + C.BURST_R + 1);
       if (hitsAnyWall(x, y, C.BURST_R, walls)) {
@@ -454,7 +490,8 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
         x = t.x;
         y = t.y;
       }
-      const m = { id: nextId++, kind: 'missile', owner: i, x, y, angle: t.angle, vx: dx * C.MISSILE_SPEED, vy: dy * C.MISSILE_SPEED, age: 0, r: C.MISSILE_R, life: C.MISSILE_LIFE, grace: C.MISSILE_GRACE };
+      const speed = C.MISSILE_SPEED_MIN + fxRand() * (C.MISSILE_SPEED_MAX - C.MISSILE_SPEED_MIN);
+      const m = { id: nextId++, kind: 'missile', owner: i, x, y, angle: t.angle, speed, vx: dx * speed, vy: dy * speed, age: 0, r: C.MISSILE_R, life: C.MISSILE_LIFE, grace: C.MISSILE_GRACE };
       m.target = pickMissileTarget(m);
       projectiles.push(m);
     } else if (w === 'shotgun') {
@@ -500,9 +537,8 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
       enemies,
       enemy: nearest ? { ...nearest } : null,
       shells: shellLike.map((p) => ({ kind: p.kind, x: p.x, y: p.y, vx: p.vx, vy: p.vy, owner: p.owner, mine: p.owner === i, age: p.age, ttl: p.life - p.age })),
-      missiles: projectiles.filter((p) => p.kind === 'missile').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, angle: p.angle, owner: p.owner, target: p.target, age: p.age, ttl: p.life - p.age })),
+      missiles: projectiles.filter((p) => p.kind === 'missile').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, angle: p.angle, speed: p.speed, owner: p.owner, target: p.target, age: p.age, ttl: p.life - p.age })),
       rockets: projectiles.filter((p) => p.kind === 'rocket').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, owner: p.owner, age: p.age })),
-      lasers: projectiles.filter((p) => p.kind === 'laser').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, owner: p.owner, bounces: p.bounces, age: p.age, ttl: p.life - p.age })),
       fragments: projectiles.filter((p) => p.kind === 'fragment').map((p) => ({ x: p.x, y: p.y, vx: p.vx, vy: p.vy, owner: p.owner, age: p.age, ttl: p.life - p.age })),
       // mines are secret: each bot sees only its own
       mines: mines.filter((m) => m.owner === i).map((m) => ({ id: m.id, x: m.x, y: m.y, owner: m.owner, armed: tick >= m.armAt, armsIn: Math.max(0, m.armAt - tick), ttl: m.expireAt - tick })),
@@ -612,8 +648,8 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
       p.gone = true;
       events.push({ tick, type: 'burst', owner: p.owner, x: Math.round(p.x), y: Math.round(p.y) });
       for (let k = 0; k < C.FRAGMENTS; k++) {
-        const a = fragRand() * 2 * Math.PI;
-        const v = C.FRAG_SPEED_MIN + fragRand() * (C.FRAG_SPEED_MAX - C.FRAG_SPEED_MIN);
+        const a = fxRand() * 2 * Math.PI;
+        const v = C.FRAG_SPEED_MIN + fxRand() * (C.FRAG_SPEED_MAX - C.FRAG_SPEED_MIN);
         spawned.push({ id: nextId++, kind: 'fragment', owner: p.owner, x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, age: 0, r: C.FRAG_R, life: C.FRAG_LIFE, grace: 0 });
       }
     };
@@ -633,31 +669,21 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
             continue;
           }
         } else {
-          let bounced = 0;
           p.x += p.vx / SUB;
           if (hitsAnyWall(p.x, p.y, p.r, walls)) {
             p.x -= p.vx / SUB;
             p.vx = -p.vx;
-            bounced++;
           }
           p.y += p.vy / SUB;
           if (hitsAnyWall(p.x, p.y, p.r, walls)) {
             p.y -= p.vy / SUB;
             p.vy = -p.vy;
-            bounced++;
-          }
-          if (p.kind === 'laser' && bounced) {
-            p.bounces += bounced;
-            if (p.bounces > C.LASER_BOUNCES) {
-              p.gone = true;
-              continue;
-            }
           }
         }
         if (p.gone) continue;
         for (const t of tanks) {
           if (!t.alive || dead.includes(t.id)) continue;
-          if (t.id === p.owner && (p.kind === 'laser' ? p.bounces === 0 : p.age < p.grace)) continue;
+          if (t.id === p.owner && p.age < p.grace) continue;
           const r = C.TANK_R + p.r;
           const dx = p.x - t.x;
           const dy = p.y - t.y;

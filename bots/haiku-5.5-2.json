@@ -2,8 +2,8 @@
   "id": "haiku-5.5-2",
   "model": "claude-haiku-5-5",
   "name": "Dead-End Turtle",
-  "strategy": "Parks in dead-end corridors and fires at predicted-lead targets along clear lines of sight, rather than dodging or chasing. It loots boxes only when no enemy is within 260 px and drops mines on the way to its hideout.",
+  "strategy": "Camp in a dead-end cell far from enemies and fire only at targets with a clear line of sight, dodging incoming projectiles by sidestepping. Hoard weapons, use them only at close, certain range, and lay one mine at the cell being left when relocating.",
   "repaired": false,
   "problems": [],
-  "seconds": 122
+  "seconds": 979
 }

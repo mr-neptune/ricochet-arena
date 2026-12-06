@@ -1,9 +1,9 @@
 {
   "id": "sonnet-5.5-1",
   "model": "claude-sonnet-5-5",
-  "name": "Slipstream",
-  "strategy": "A survivor-hunter that simulates projectiles to dodge, drifts to low-danger cells and grabs boxes, and fires only bank shots or weapons that its simulation says will hit without endangering itself. Precomputed collision maps, threat pruning, reused buffers and staggered planning keep each tick cheap.",
+  "name": "Slippery Sniper",
+  "strategy": "A survival-first dodger that forecasts bouncing shells, takes safe bank shots, grabs nearby weapons and hunts once the field thins. It now uses a wall bitmap, cached globals, reused buffers and a time budget to stay within the tick limit.",
   "repaired": true,
   "problems": [],
-  "seconds": 569
+  "seconds": 1072
 }

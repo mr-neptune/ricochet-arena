@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-3",
+  "model": "claude-haiku-5-5",
+  "name": "Ricochet Sniper",
+  "strategy": "Keeps its distance and only fires shots that its own ray simulation confirms will hit an enemy, including bounce shots off walls, while dodging incoming projectiles. It collects boxes only when no enemy is within 350 px, and it uses laser, rocket, burst, shotgun or mine when the alignment is right.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 107
+}

@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-1",
+  "model": "claude-haiku-5-5",
+  "name": "Dodge Hunter",
+  "strategy": "Each tick it sums escape vectors from every projectile whose straight-line path passes near the tank, and it steers out of their lines before anything else. Otherwise it leads and aims at the nearest enemy, fires shells along clear lines of sight, saves lasers, shotguns, rockets and bursts for close aligned shots, drops mines when an enemy chases from behind, and collects boxes when no enemy is close.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 507
+}

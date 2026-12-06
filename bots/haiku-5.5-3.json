@@ -1,9 +1,9 @@
 {
   "id": "haiku-5.5-3",
   "model": "claude-haiku-5-5",
-  "name": "Ricochet Sniper",
-  "strategy": "Keeps its distance and only fires shots that its own ray simulation confirms will hit an enemy, including bounce shots off walls, while dodging incoming projectiles. It collects boxes only when no enemy is within 350 px, and it uses laser, rocket, burst, shotgun or mine when the alignment is right.",
+  "name": "Blitz Rusher",
+  "strategy": "Rushes the nearest enemy at close range, firing whenever a clear line is aligned and spending weapons on the first good shot instead of hoarding them. It sidesteps only imminent projectiles, detours for boxes only when no enemy is near, and drops a mine when an enemy is chasing it.",
   "repaired": false,
   "problems": [],
-  "seconds": 107
+  "seconds": 69
 }

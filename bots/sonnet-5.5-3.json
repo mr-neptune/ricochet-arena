@@ -2,8 +2,8 @@
   "id": "sonnet-5.5-3",
   "model": "claude-sonnet-5-5",
   "name": "Ghost Warden",
-  "strategy": "A pure evader that stays out of enemy sightlines, crowds and dead ends, takes only quick or self-defence shots, and uses boxes mainly for denial and traps. To keep ticks cheap, it alternates dodge planning and aiming, prunes unreachable threats and skips manoeuvres that cannot beat the current best.",
+  "strategy": "A patient survivor that slips along low-danger routes away from other tanks and their firing lanes, dodges forecast projectiles, and remembers where enemies dropped mines. It takes boxes it can safely reach, mines its own trail, and shoots only when a hit looks quick and clean.",
   "repaired": true,
   "problems": [],
-  "seconds": 271
+  "seconds": 430
 }

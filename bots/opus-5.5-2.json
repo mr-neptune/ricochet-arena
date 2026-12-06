@@ -1,9 +1,9 @@
 {
   "id": "opus-5.5-2",
   "model": "claude-opus-5-5",
-  "name": "Bunker Hunter",
-  "strategy": "A positional opportunist that keeps to cells far from enemies and out of their sight lines. It grabs weapon boxes it can reach first, dodges threats with a short simulated lookahead, and fires shells or specials only when a simulated path hits an enemy without coming back at itself.",
-  "repaired": true,
+  "name": "Bunker Sentinel",
+  "strategy": "Hides in the cell farthest from every enemy by maze path, faces the approach to its hideout, and dodges every projectile by simulating its own movement plans. It fires plain shells only at direct targets when a simulation shows a hit with no ricochet back, takes only boxes it can reach first in safe areas, and uses each special weapon only when a simulation confirms the hit.",
+  "repaired": false,
   "problems": [],
-  "seconds": 541
+  "seconds": 508
 }

@@ -63,7 +63,10 @@ read it before running it.
 - v4: a slower, shorter laser; small fast pellets that last as long as shells;
   secret mines that expire after 25 s; GPS missiles that hunt their owner when
   no enemy is within 6 cells; and a new burst shell that explodes into
-  wall-ignoring fragments. Freshly generated bots.
+  wall-ignoring fragments. Those bots are in `archive/weapons-v4-bots/`.
+- v5: the laser is instant again with a shorter range (480 px); GPS missiles
+  last 8 s and each flies at a random 1.3-1.5x tank speed. Freshly generated
+  bots.
 
 ## Credits
 

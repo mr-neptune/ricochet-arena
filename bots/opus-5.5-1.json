@@ -2,8 +2,8 @@
   "id": "opus-5.5-1",
   "model": "claude-opus-5-5",
   "name": "Ricochet Sniper",
-  "strategy": "A careful mid-range duelist. It plans bank shots with cheap ricochet ray-casting and dodges every predicted projectile, mine and enemy aim line with a short lookahead. It picks up weapon boxes only when it can reach them first, and fires each special only when its simulated path hits an enemy without coming back at itself.",
+  "strategy": "Searches bank-shot angles that ricochet into enemies and fires only when the simulated shot hits an enemy and not itself. It dodges incoming projectiles by simulating its own movement plans, takes weapon boxes it can reach first, and uses each special weapon only when a simulation shows it will hit. This version replaces the per-call wall checks with a precomputed pixel mask, prunes the aim search and limits it to nearby enemies, and stops long searches when a time budget runs out.",
   "repaired": true,
   "problems": [],
-  "seconds": 645
+  "seconds": 1121
 }

@@ -56,7 +56,7 @@ Each tick, in this order:
    each half-step the x and y movements are applied separately; if either puts
    the projectile into a wall, that movement is undone and that velocity
    component is negated (a perfect mirror bounce off axis-aligned walls).
-   Lasers bounce the same way. Rockets and burst fragments ignore walls. GPS
+   Rockets and burst fragments ignore walls. GPS
    missiles explode when they touch a wall.
 7. A projectile whose centre comes within `TANK_R + its radius` of a living
    tank destroys it and disappears. The owner is credited with the kill
@@ -86,13 +86,11 @@ position are visible to every bot from the tick the box appears.
 
 All six are single use. Use one with `special: true`.
 
-**`laser`**: a very fast bolt from your muzzle along your heading at
-`LASER_SPEED` = 8 px per tick (2.5× a shell). It mirrors off walls exactly like
-a shell and disappears at the next wall after `LASER_BOUNCES` = 3 bounces, or
-after `LASER_RANGE` = 720 px of travel (90 ticks), whichever comes first.
-Radius `LASER_R` = 1.5. It destroys the first tank it touches. It cannot hit
-you before its first bounce, but it can after. In flight it is listed in
-`obs.lasers`.
+**`laser`**: an instant beam from your muzzle along your heading. It mirrors
+off walls exactly like a shell, up to `LASER_BOUNCES` = 3 bounces or
+`LASER_RANGE` = 480 px of beam (7.5 cells), whichever comes first, and destroys
+the first tank it touches (centre within `TANK_R` of the beam). It cannot hit
+you before its first bounce, but it can after.
 
 **`missile`** (GPS missile): launched along your heading. It locks on to the
 living enemy nearest to it by maze path, but only if that enemy is at most
@@ -101,9 +99,11 @@ locks on to you, its owner.** It keeps an enemy target while that target
 lives; while it is chasing you or its target has died, it looks again every
 tick and switches to any enemy within `MISSILE_SEEK` steps. It steers toward the centre of the next maze cell on the
 shortest path to that target, or straight at the target once in the same
-cell, turning at most `MISSILE_TURN` = 0.12 rad per tick at `MISSILE_SPEED` =
-2.4 px per tick. It explodes harmlessly if it touches a wall, and fizzles after
-`MISSILE_LIFE` = 720 ticks. It kills any tank it touches (radius
+cell, turning at most `MISSILE_TURN` = 0.12 rad per tick. Each missile flies
+at its own speed, drawn at random when it is launched between
+`MISSILE_SPEED_MIN` = 2.08 and `MISSILE_SPEED_MAX` = 2.4 px per tick (1.3 to
+1.5 times `TANK_SPEED`); `obs.missiles` shows it as `speed`. It explodes harmlessly if it touches a wall, and fizzles after
+`MISSILE_LIFE` = 480 ticks (8 s). It kills any tank it touches (radius
 `MISSILE_R` = 4), including you after `MISSILE_GRACE` = 45 ticks.
 **While your missile is in flight you are frozen: you cannot move, turn, fire
 or use anything** until it hits something, crashes or fizzles.
@@ -116,7 +116,7 @@ ticks, as long as a shell. They do not count toward `MAX_SHELLS`.
 **`mine`**: dropped at your tank's centre. It arms after `MINE_ARM` = 90 ticks.
 When any tank's centre comes within `MINE_TRIGGER` = 17 px of an armed mine,
 it explodes and destroys every tank whose centre is within `MINE_BLAST` = 30
-px, including you. A mine that has not exploded disappears `MINE_LIFE` = 1500
+px, including you: driving onto your own armed mine kills you. A mine that has not exploded disappears `MINE_LIFE` = 1500
 ticks (25 s) after it was dropped. **Mines are secret: `obs.mines` lists only
 your own mines.** Other bots cannot see them; they only see that you used a
 mine (your `weapon` goes from `'mine'` to `null`).
@@ -188,8 +188,7 @@ keep state in closures between calls.
   shells: [   // bouncing projectiles from every tank
     { kind: 'shell' | 'pellet' | 'burst', x, y, vx, vy, owner, mine: false, age, ttl },
   ],
-  lasers:    [{ x, y, vx, vy, owner, bounces, age, ttl }],
-  missiles:  [{ x, y, vx, vy, angle, owner, target, age, ttl }],  // target = tank id it is chasing (may be its owner)
+  missiles:  [{ x, y, vx, vy, angle, speed, owner, target, age, ttl }],  // target = tank id it is chasing (may be its owner)
   rockets:   [{ x, y, vx, vy, owner, age }],
   fragments: [{ x, y, vx, vy, owner, age, ttl }],
   mines:     [{ id, x, y, owner, armed, armsIn, ttl }],  // your own mines only

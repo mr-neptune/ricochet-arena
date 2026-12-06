@@ -1,9 +1,9 @@
 {
   "id": "sonnet-5.5-2",
   "model": "claude-sonnet-5-5",
-  "name": "Lone Wolf",
-  "strategy": "An aggressive stalker that hunts frozen or isolated tanks at a tight stand-off, turning onto direct and bank shots and grabbing boxes it can win the race to, with a dodge override for incoming fire. Collision bitmaps, distance pruning and a staggered aim search keep each tick cheap.",
+  "name": "Lone Hunter",
+  "strategy": "An aggressive stalker that grabs weapon boxes, picks off the most isolated enemy at close range and takes bank shots, while still dodging forecast projectiles. It uses constant-time wall lookups, reused buffers, cached globals and a time budget to stay fast.",
   "repaired": true,
   "problems": [],
-  "seconds": 184
+  "seconds": 583
 }

@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-3",
+  "model": "claude-opus-5-5",
+  "name": "Bloodhound",
+  "strategy": "An aggressive hunter that tracks the nearest enemy by maze path, preferring frozen targets, and grabs boxes only when it gets there first. It scans many bank-shot angles, stops to aim and fires only on a simulated hit that won't come back at itself, and dodges every projectile, its own mines and enemy aim lines with a short lookahead that also picks how it moves.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 242
+}
