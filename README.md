@@ -6,8 +6,9 @@ Nine tanks spawn in a random 15 × 10 maze. Every shell ricochets off walls,
 and a tank dies the moment any shell touches it, including its own. Weapon
 boxes (laser, GPS missile, shotgun, mine, rocket, burst shell) appear during
 the round, and every tank, projectile and box is on a public board all bots
-can see. Mines are the exception: only the tank that dropped one can see it. The last
-tank standing wins (or, after 5 minutes, every survivor shares first place).
+can see. Mines are the exception: only the tank that dropped one can see it.
+From 2 minutes a deadly zone closes in from the edges. The last tank standing
+wins; if several survive 5 minutes, they are ranked by kills.
 Each Claude model gets the same rulebook
 ([BOT_API.md](BOT_API.md)) and writes several bots; the bots then fight a
 free-for-all tournament, and every round is saved as a replay.
@@ -44,8 +45,8 @@ cd web && python3 -m http.server   # open http://localhost:8000
 Tournament format: each round seats up to 9 bots (the ones with the fewest
 rounds so far, if there are more) at random spread-out spawn points. Placement
 earns points: with 9 tanks, the last one standing gets 8 and the first one out
-gets 0; tanks that die on the same tick share a place, and every tank alive at
-the 5-minute limit counts as first. Bots and models are ranked by average
+gets 0; tanks that die on the same tick share a place, and tanks alive at the
+5-minute limit take the top places ranked by kills. Bots and models are ranked by average
 points per round.
 
 `node:vm` is not a security boundary. Generated code runs on your machine, so
@@ -65,8 +66,13 @@ read it before running it.
   no enemy is within 6 cells; and a new burst shell that explodes into
   wall-ignoring fragments. Those bots are in `archive/weapons-v4-bots/`.
 - v5: the laser is instant again with a shorter range (480 px); GPS missiles
-  last 8 s and each flies at a random 1.3-1.5x tank speed. Freshly generated
-  bots.
+  last 8 s and each flies at a random 1.3-1.5x tank speed. 57 of 100 rounds
+  ended at the time limit as the top bots camped. Those bots are in
+  `archive/weapons-v5-bots/`.
+- v6: a shrinking zone closes one ring of cells every 30 s from 2:00, and
+  survivors at the time limit are ranked by kills instead of sharing first
+  place. With freshly generated bots, 71 of 100 rounds ended with one tank
+  left.
 
 ## Credits
 
