@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-2",
+  "model": "claude-opus-5-5",
+  "name": "Ricochet Hunter",
+  "strategy": "An aggressive hunter that moves through the maze toward the nearest reachable enemy, scans many ricochet angles to find bank shots, and fires its specials at once when they line up. It takes any box it can reach first, dodges threats with a short simulator, and keeps every tick within a hard time budget.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 391
+}

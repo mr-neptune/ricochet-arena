@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-2",
+  "model": "claude-sonnet-5-5",
+  "name": "Relentless Hunter",
+  "strategy": "Aggressive pursuit. It paths by BFS to the nearest enemy or a weapon box it can reach first, fires with lead aim whenever it has line of sight, and spends every special offensively (laser, rocket, shotgun, burst, mine, close-range missile). A 30-tick projectile-trajectory simulation picks each tick's move, so it can hunt without dying to ricochets.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 109
+}

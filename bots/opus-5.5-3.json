@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-3",
+  "model": "claude-opus-5-5",
+  "name": "Bunker Turtle",
+  "strategy": "A cautious survivor that picks a safe den deep in the future safe zone, preferring dead ends far from enemies, and sits there facing the likeliest approach. It dodges real and potential shots with a short simulator, avoids suspected enemy mines and its own mines, fires only verified ricochet shots or rocket, laser and burst kills, and mines the entrance to its den.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 328
+}

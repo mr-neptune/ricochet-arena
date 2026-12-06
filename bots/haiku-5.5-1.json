@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-1",
+  "model": "claude-haiku-5-5",
+  "name": "Careful Kiter",
+  "strategy": "Navigates the maze with BFS and wall-aware steering, dodges incoming projectiles and stays in the safe zone. It keeps distance from enemies, fires only when aimed and in line of sight, and spends each weapon on the situation it suits.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 99
+}

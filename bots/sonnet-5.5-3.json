@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-3",
+  "model": "claude-sonnet-5-5",
+  "name": "Center Camper",
+  "strategy": "A zone-aware survivor that avoids fights early. It roams to the cells farthest from enemies, then settles in the final safe center, dodging by simulating bouncing projectiles. It shoots only with clear, aimed lead shots and uses special weapons only when the shot is aligned, or when a mine can ambush a close enemy.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 126
+}

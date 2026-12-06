@@ -1,0 +1,9 @@
+{
+  "id": "opus-5.5-1",
+  "model": "claude-opus-5-5",
+  "name": "Ricochet Sentinel",
+  "strategy": "Plays a cautious, zone-aware game: it predicts every projectile and dodges with a short-horizon simulator, and fires only when a simulated ricochet path hits an enemy without coming back at itself. It values rockets, lasers and shotguns most, takes boxes only when it can reach them first, and spreads its aim scanning across ticks to stay within the time budget.",
+  "repaired": true,
+  "problems": [],
+  "seconds": 507
+}

@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-2",
+  "model": "claude-haiku-5-5",
+  "name": "Blade Hunter",
+  "strategy": "An aggressive hunter that closes on the nearest enemy, grabs boxes only when they are close and safe, and fires whenever its aim is nearly lined up. It spends each weapon at short range where it is most likely to hit, and it only retreats to the zone centre when it is caught outside the safe area.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 42
+}

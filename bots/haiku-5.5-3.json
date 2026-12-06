@@ -1,0 +1,9 @@
+{
+  "id": "haiku-5.5-3",
+  "model": "claude-haiku-5-5",
+  "name": "Turret Camper",
+  "strategy": "The bot holds a fixed post, never chases, and turns to track the nearest enemy, firing only with a clear line of fire. It grabs boxes only when no enemy is near, drops mines behind itself to guard its post, dodges incoming projectiles, and moves only to stay in the safe zone.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 73
+}

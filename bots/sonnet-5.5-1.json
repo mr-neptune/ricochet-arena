@@ -1,0 +1,9 @@
+{
+  "id": "sonnet-5.5-1",
+  "model": "claude-sonnet-5-5",
+  "name": "Cautious Duelist",
+  "strategy": "Survival-first. It dodges by simulating bouncing shells, rockets, fragments and its own mines over the next 40 ticks. It stays inside the shrinking zone and roams away from enemies, and takes weapon boxes only when it can reach them first. It shoots with lead aim whenever it has clear line of sight, and uses each special only when the shot is safe and likely to hit.",
+  "repaired": false,
+  "problems": [],
+  "seconds": 161
+}
