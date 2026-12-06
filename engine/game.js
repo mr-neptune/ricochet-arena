@@ -60,6 +60,11 @@ export const C = Object.freeze({
   FRAG_SPEED_MAX: 6,
   FRAG_LIFE: 40,
   FRAG_R: 1.5,
+  // shrinking zone: from ZONE_START, one more outer ring of cells closes every ZONE_STEP ticks;
+  // a tank whose centre is in a closed cell is destroyed
+  ZONE_START: 7200, // 2 min
+  ZONE_STEP: 1800, // 30 s
+  ZONE_MAX_RING: 4, // the centre (COLS - 8) x (ROWS - 8) cells never close
 });
 
 export const WEAPONS = Object.freeze(['laser', 'missile', 'shotgun', 'mine', 'rocket', 'burst']);
@@ -257,6 +262,24 @@ function pickSpawns(cells, n, rand) {
   throw new Error(`could not place ${n} tanks`);
 }
 
+// ---------- shrinking zone ----------
+
+// number of closed outer rings at a tick (0 before ZONE_START)
+export function zoneRing(tick) {
+  if (tick < C.ZONE_START) return 0;
+  return Math.min(C.ZONE_MAX_RING, 1 + Math.floor((tick - C.ZONE_START) / C.ZONE_STEP));
+}
+
+// how deep a cell is: 0 for the outer ring, 1 for the next, ...; closed when depth < ring
+export function cellDepth(r, c) {
+  return Math.min(r, c, C.ROWS - 1 - r, C.COLS - 1 - c);
+}
+
+// safe rectangle in px for a ring count
+export function safeRect(ring) {
+  return { x0: ring * C.CELL, y0: ring * C.CELL, x1: (C.COLS - ring) * C.CELL, y1: (C.ROWS - ring) * C.CELL };
+}
+
 // ---------- match ----------
 
 // Build the arena for a seed with n spawn points.
@@ -352,9 +375,11 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
 
   function spawnPickup() {
     if (pickups.length >= C.MAX_PICKUPS) return;
-    for (let tries = 0; tries < 50; tries++) {
+    const ringSoon = zoneRing(tick + C.ZONE_STEP);
+    for (let tries = 0; tries < 200; tries++) {
       const r = Math.floor(rand() * C.ROWS);
       const c = Math.floor(rand() * C.COLS);
+      if (cellDepth(r, c) < ringSoon) continue;
       const x = (c + 0.5) * C.CELL;
       const y = (r + 0.5) * C.CELL;
       if (tanks.some((t) => t.alive && Math.hypot(t.x - x, t.y - y) < C.PICKUP_CLEARANCE)) continue;
@@ -516,6 +541,14 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
     }
   }
 
+  function zoneView() {
+    const ring = zoneRing(tick);
+    let nextAt = null;
+    if (ring < C.ZONE_MAX_RING) nextAt = ring === 0 ? C.ZONE_START : C.ZONE_START + ring * C.ZONE_STEP;
+    const nextRing = nextAt === null ? ring : ring + 1;
+    return { ring, safe: safeRect(ring), nextRing, nextSafe: safeRect(nextRing), nextAt, ticksToNext: nextAt === null ? null : nextAt - tick };
+  }
+
   function observe(t, i) {
     const board = tanks.map((o) => ({ id: o.id, x: o.x, y: o.y, angle: o.angle, alive: o.alive, weapon: o.weapon, frozen: frozen(o.id) }));
     const enemies = board.filter((o) => o.alive && o.id !== i);
@@ -543,6 +576,7 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
       // mines are secret: each bot sees only its own
       mines: mines.filter((m) => m.owner === i).map((m) => ({ id: m.id, x: m.x, y: m.y, owner: m.owner, armed: tick >= m.armAt, armsIn: Math.max(0, m.armAt - tick), ttl: m.expireAt - tick })),
       pickups: pickups.map((p) => ({ id: p.id, type: p.type, x: p.x, y: p.y, age: tick - p.born })),
+      zone: zoneView(),
     };
   }
 
@@ -720,7 +754,17 @@ export function playRound(arena, controllers, { recordEvery = 3 } = {}) {
     }
     mines = mines.filter((m) => !m.gone);
 
-    // 7. apply deaths
+    // 7. the zone destroys tanks whose centre is in a closed cell
+    const ring = zoneRing(tick);
+    if (ring > 0) {
+      for (const t of tanks) {
+        if (!t.alive) continue;
+        const [r, c] = cellOf(t.x, t.y);
+        if (cellDepth(r, c) < ring) kill(t.id, null, 'zone');
+      }
+    }
+
+    // 8. apply deaths
     if (dead.length) {
       const remaining = tanks.filter((t) => t.alive && !dead.includes(t.id)).length;
       for (const id of dead) {

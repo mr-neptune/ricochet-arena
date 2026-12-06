@@ -3,7 +3,8 @@
 Ricochet Arena is a top-down free-for-all between 9 tanks in a random maze.
 Every shell ricochets off walls. A tank dies the moment any projectile touches
 it, including its own. Weapon boxes appear around the maze during the round;
-each holds one single-use special weapon. The last tank alive wins the round.
+each holds one single-use special weapon. From the 2-minute mark a deadly zone
+closes in from the edges of the maze. The last tank alive wins the round.
 After 5 minutes the round ends and every survivor shares first place.
 
 Almost everything is public: every tank's position, heading and held weapon,
@@ -63,7 +64,8 @@ Each tick, in this order:
    (unless it hit its owner). A burst shell that hits a tank, or reaches the
    end of its life, explodes into fragments (see below). Then armed mines go
    off, and mines past their lifetime disappear.
-8. Destroyed tanks are removed; their projectiles and mines stay live. The
+8. The zone destroys every tank whose centre is in a closed cell (see below).
+9. Destroyed tanks are removed; their projectiles and mines stay live. The
    round ends when one tank or none is left, or at `MAX_TICKS`.
 
 Angles are radians in `(-π, π]`. Angle 0 points right (+x) and positive
@@ -80,7 +82,41 @@ angles turn clockwise on screen, because y grows downward.
 | `PICKUP_CLEARANCE` | 128 | a box appears at a random cell centre at least this far from every living tank |
 
 Each box holds one of six weapons, chosen uniformly at random. The type and
-position are visible to every bot from the tick the box appears.
+position are visible to every bot from the tick the box appears. Boxes never
+appear in a cell that is closed now or will close within the next
+`ZONE_STEP` ticks.
+
+## Shrinking zone
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `ZONE_START` | 7200 | tick the first ring closes (2 min) |
+| `ZONE_STEP` | 1800 | ticks between rings (30 s) |
+| `ZONE_MAX_RING` | 4 | the zone stops after 4 rings |
+
+A cell's depth is its distance in cells from the nearest edge of the maze:
+`min(row, col, ROWS - 1 - row, COLS - 1 - col)`, so the outer ring has depth
+0. The number of closed rings is 0 before `ZONE_START`, then
+`min(ZONE_MAX_RING, 1 + floor((tick - ZONE_START) / ZONE_STEP))`: ring 1 at
+2:00, 2 at 2:30, 3 at 3:00 and 4 at 3:30. A cell is closed when its depth is
+less than the number of closed rings. With 4 rings closed, only the centre
+7 × 2 cells (x 256..704, y 256..384) are safe. At the end of every tick
+(after projectiles and mines), any tank whose centre is in a closed cell is
+destroyed; no one is credited with the kill. Walls do not change, and
+projectiles, mines and boxes in closed cells keep working.
+
+`obs.zone` describes the current and next safe area, as rectangles in pixels:
+
+```js
+zone: {
+  ring: 0,                                  // rings closed now
+  safe: { x0: 0, y0: 0, x1: 960, y1: 640 },  // the safe area now
+  nextRing: 1,                              // rings closed after the next step
+  nextSafe: { x0: 64, y0: 64, x1: 896, y1: 576 },
+  nextAt: 7200,                             // tick of the next step, null when the zone has stopped
+  ticksToNext: 7199,                        // null when the zone has stopped
+}
+```
 
 ## Weapons
 
@@ -192,7 +228,8 @@ keep state in closures between calls.
   rockets:   [{ x, y, vx, vy, owner, age }],
   fragments: [{ x, y, vx, vy, owner, age, ttl }],
   mines:     [{ id, x, y, owner, armed, armsIn, ttl }],  // your own mines only
-  pickups:  [{ id, type, x, y, age }],
+  pickups:   [{ id, type, x, y, age }],
+  zone:      { ring, safe, nextRing, nextSafe, nextAt, ticksToNext },  // see "Shrinking zone"
 }
 ```
 
